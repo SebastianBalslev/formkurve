@@ -1,0 +1,305 @@
+import { lager, fraTriQuest } from './lager.js';
+import { createClient, toActivity, mergeHealth, readZones, GARMIN } from './garmin.js';
+import * as an from './analyse.js';
+import { iso, addDays, gap, weekday, kort, lang, klok, tal, timer, tid, MD, MDR } from './dato.js';
+import { line, bars, legend, esc, clearCharts, hideTip } from './grafer.js';
+
+const $ = (s) => document.querySelector(s);
+const C = { swim: 'var(--swim)', bike: 'var(--bike)', run: 'var(--run)', other: 'var(--other)' };
+const SP = ['swim', 'bike', 'run', 'other'];
+const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I = {
+  swim: svg('<path d="M3 18c2 0 2-1.4 4.5-1.4S10 18 12 18s2.5-1.4 4.5-1.4S19 18 21 18M4 13.5l5-3.5 5 3.5M9 10l4.5-3.5L17 8"/><circle cx="18" cy="12" r="1.9"/>'),
+  bike: svg('<circle cx="5.5" cy="16" r="3.5"/><circle cx="18.5" cy="16" r="3.5"/><path d="M5.5 16 9 9h6l3.5 7M9 9l3.5 7L15 9M12.5 16h-7M14 6h2.5M7.5 9h3"/>'),
+  run: svg('<circle cx="15" cy="4.5" r="1.9"/><path d="m6 9 4-2 3.5 1.5-2.5 5 3.5 2.5v5M11 13.5 9 17H4.5M13.5 8.5 16 11h3"/>'),
+  other: svg('<path d="M4 9v6M7 7v10M17 7v10M20 9v6M7 12h10"/>'),
+  idag: svg('<path d="M4 11.5 12 5l8 6.5V20h-5.5v-5h-5v5H4z"/>'), pas: svg('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>'), form: svg('<path d="M3 17l5-6 4 3 8-9M15 5h5v5"/>'),
+  maal: svg('<path d="M6 21V4M6 5h12l-2.5 4L18 13H6"/>'), helbred: svg('<path d="M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.6 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>'), aar: svg('<path d="M4 6h16v14H4zM4 10.5h16M8.5 3.5V7M15.5 3.5V7"/>'),
+  sync: svg('<path d="M20 11a8 8 0 0 0-14.3-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14.3 4L20 15M20 20v-5h-5"/>'), set: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+};
+const PAGES = [['idag', 'I dag'], ['pas', 'Pas'], ['form', 'Form'], ['maal', 'Mål'], ['helbred', 'Helbred'], ['aar', 'År']];
+const START = { goal: { name: 'Ironman Nice', type: 'fuld', date: '2027-09-12', target: '', best: '' }, habits: [], hero: 'blaa', hrMax: null, hrRest: null };
+
+const S = { raw: [], health: {}, zones: null, conn: null, set: START, ticks: {}, preview: null, busy: false, filter: 'alle', shown: 25, year: null, healthErr: [], syncErr: null, triquest: null, streams: {} };
+let M = {}; // beregnet model
+const client = createClient({ load: () => lager.get('conn'), save: async (c) => { S.conn = c; await lager.set('conn', c); } });
+
+function compute() {
+  const today = S.preview?.hentet ?? iso(Date.now()), p = an.pulse(S.raw, S.set, S.zones, S.health), A = an.prepare(S.raw, p);
+  const F = an.form(A, today), W = an.weeks(A, today, 12), G = S.set.goal?.date ? an.goal(A, S.set.goal, today) : null;
+  M = { today, p, A, F, W, G, noHr: A.filter((a) => a.load == null).length, say: an.insights(A, F, W, G, today), rec: an.recovery(S.health, today) };
+}
+
+/* ---------- små byggeklodser ---------- */
+const km = (a) => (a.sport === 'swim' ? `${tal(a.distance)} m` : `${tal(a.distance / 1000, 1)} km`);
+const speed = (a) => (a.pace ? `${tid(a.pace)} /km` : a.pace100 ? `${tid(a.pace100)} /100 m` : a.kmh ? `${tal(a.kmh, 1)} km/t` : '');
+const row = (a) => `<a class="row" href="#pas-${encodeURIComponent(a.garminId)}"><span class="ic" style="--c:${C[a.sport]}">${I[a.sport]}</span><span><h3>${esc(a.name || an.GRENE[a.sport])}</h3><span class="sm">${kort(a.d)} kl. ${klok(a.start)}${a.avgHr ? ` · puls ${a.avgHr}` : ''}</span></span><span class="r"><b>${a.distance ? km(a) : timer(a.min)}</b><span class="sm">${a.distance ? speed(a) || timer(a.min) : ''}</span></span></a>`;
+const fig = (v, unit, t) => `<div class="fig"><b>${v}${unit ? `<small>${unit}</small>` : ''}</b><span>${t}</span></div>`;
+const sec = (h, p, body = '') => `<section><h2>${h}</h2>${p ? `<p>${p}</p>` : ''}${body}</section>`;
+const stacks = (list, k = 'min', d = 60) => SP.map((s) => ({ name: an.GRENE[s], color: C[s], vals: list.map((w) => w.sport[s][k] / d) })).filter((s) => s.vals.some((v) => v > 0));
+const t1 = (v) => `${tal(v, 1)} t`;
+
+function hero(title, sub, figs = '', chart = false) {
+  $('#top').innerHTML = `<div class="wrap"><div class="bar"><b>Formkurve</b><div>${S.preview ? '' : `<button id="sync" class="${S.busy ? 'spin' : ''}" aria-label="Hent nye data fra Garmin">${I.sync}</button>`}<button id="opsaet" aria-label="Opsætning">${I.set}</button></div></div><div class="hero"><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}${figs ? `<div class="figs">${figs}</div>` : ''}${chart ? '<div id="hc"></div>' : ''}</div></div>`;
+  $('#opsaet').onclick = () => { location.hash = 'opsaetning'; };
+  if ($('#sync')) $('#sync').onclick = () => (S.conn?.apiKey ? sync() : (location.hash = 'opsaetning'));
+}
+const main = (html) => { $('#main').innerHTML = `<div class="wrap">${html}</div>`; };
+const banner = () => (S.preview ? `<div class="note"><p><b>Forhåndsvisning med dine rigtige træninger</b> hentet ${kort(S.preview.hentet)} Nye data hentes først automatisk, når programmet ligger på din egen side.</p></div>` : S.syncErr ? `<div class="note"><p class="err">${esc(S.syncErr)}</p></div>` : '');
+
+/* ---------- sider ---------- */
+const V = {
+  idag() {
+    const { F, W, A, G, today } = M, f = F.at(-1), w = W.at(-1), up = F.length > 8 ? f.ctl - F.at(-8).ctl : 0;
+    const title = f ? `Formen er ${up > 0.5 ? 'på vej op' : up < -0.5 ? 'på vej ned' : 'stabil'}` : 'Klar til din første træning';
+    hero(title, `${lang(today)[0].toUpperCase()}${lang(today).slice(1)}${G && G.days >= 0 ? ` · ${tal(G.days)} dage til ${esc(G.name)}` : ''}`,
+      f ? fig(tal(f.ctl), '', 'Kondition') + fig(tal(f.atl), '', 'Træthed') + fig((f.tsb > 0 ? '+' : '') + tal(f.tsb), '', `Overskud: ${an.tone(f.tsb).toLowerCase()}`) + fig(tal(w.min / 60, 1), 't', 'Trænet i denne uge') : '', !!f);
+    if (f) formChart($('#hc'), F.slice(-90), true);
+    const hab = S.set.habits, tk = S.ticks[today] ?? [];
+    main(`${banner()}<div class="two">
+      ${sec('Det siger tallene', '', `<ul class="say">${M.say.map((x) => `<li>${esc(x.t)}</li>`).join('') || '<li>Der skal nogle ugers træning til, før her kommer konklusioner.</li>'}</ul>`)}
+      ${sec('Timer pr. uge', 'Ugerne går fra mandag til søndag.', `${legend(stacks(W))}<div id="wk"></div>`)}
+      ${sec('Seneste pas', '', `${A.slice(0, 5).map(row).join('')}<div class="btns"><button class="b" data-go="pas">Se alle pas</button></div>`)}
+      <div>${M.rec.length ? sec('Restitution', 'Seneste måling mod dit eget normale niveau de sidste 28 dage.', signals()) : ''}
+      ${sec('Dagens vaner', hab.length ? `${tk.length} af ${hab.length} klaret i dag.` : 'Du har ikke valgt nogen vaner endnu.', hab.length ? hab.map((h, i) => `<label class="chk"><input type="checkbox" id="vane-${i}" data-h="${esc(h)}" ${tk.includes(h) ? 'checked' : ''}><span>${esc(h)}</span></label>`).join('') : '<div class="btns"><button class="b" data-go="opsaetning">Vælg vaner</button></div>')}</div></div>`);
+    weekChart($('#wk'), W);
+    document.querySelectorAll('[data-h]').forEach((c) => { c.onchange = async () => { const s = new Set(S.ticks[today] ?? []); c.checked ? s.add(c.dataset.h) : s.delete(c.dataset.h); S.ticks[today] = [...s]; await lager.set('ticks', S.ticks); $('#main').querySelector('[data-h]').closest('section').querySelector('p').textContent = `${hab.filter((h) => s.has(h)).length} af ${hab.length} klaret i dag.`; }; });
+  },
+
+  pas() {
+    const { A, today } = M, sel = S.filter === 'alle' ? A : A.filter((a) => a.sport === S.filter), l28 = sel.filter((a) => a.d > addDays(today, -28)), T = an.totals(l28);
+    hero(S.filter === 'alle' ? 'Dine pas' : an.GRENE[S.filter], 'De sidste 28 dage', fig(T.n, '', 'pas') + fig(tal(T.min / 60, 1), 't', 'træning') + fig(tal(T.km, T.km < 100 ? 1 : 0), 'km', 'i alt') + fig(tal(T.load), '', 'belastning'));
+    let m = '';
+    main(`${banner()}<div class="chips" role="group" aria-label="Vælg sportsgren">${['alle', ...SP].filter((s) => s === 'alle' || A.some((a) => a.sport === s)).map((s) => `<button data-f="${s}" aria-pressed="${S.filter === s}">${s === 'alle' ? 'Alle' : an.GRENE[s]}</button>`).join('')}</div>
+      <section>${sel.slice(0, S.shown).map((a) => { const k = a.d.slice(0, 7), h = k !== m ? `<h2 style="margin-top:${m ? 26 : 0}px">${MDR[+k.slice(5) - 1][0].toUpperCase() + MDR[+k.slice(5) - 1].slice(1)} ${k.slice(0, 4)}</h2>` : ''; m = k; return h + row(a); }).join('') || '<p>Ingen pas her endnu.</p>'}
+      ${sel.length > S.shown ? `<div class="btns"><button class="b" id="mere">Vis flere (${sel.length - S.shown})</button></div>` : ''}</section>`);
+    document.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { S.filter = b.dataset.f; S.shown = 25; render(true); }; });
+    if ($('#mere')) $('#mere').onclick = () => { S.shown += 40; render(true); };
+  },
+
+  et(id) {
+    const a = M.A.find((x) => String(x.garminId) === id);
+    if (!a) { location.hash = 'pas'; return; }
+    hero(esc(a.name || an.GRENE[a.sport]), `${lang(a.d)[0].toUpperCase()}${lang(a.d).slice(1)} kl. ${klok(a.start)}`,
+      (a.distance ? fig(a.sport === 'swim' ? tal(a.distance) : tal(a.distance / 1000, 2), a.sport === 'swim' ? 'm' : 'km', 'distance') : '') + fig(tid(a.duration), '', 'tid') + (speed(a) ? fig(speed(a).split(' ')[0], speed(a).slice(speed(a).indexOf(' ') + 1), a.kmh ? 'fart' : 'tempo') : '') + (a.avgHr ? fig(a.avgHr, '', `gennemsnitspuls${a.maxHr ? `, maks. ${a.maxHr}` : ''}`) : ''));
+    const same = M.A.filter((x) => x !== a && x.sport === a.sport && x.subSport === a.subSport && x.start < a.start && x.distance > 0 && Math.abs(x.distance / a.distance - 1) < 0.2).slice(0, 5);
+    const facts = [['Belastning', a.load == null ? null : tal(a.load)], ['Belastning ifølge Garmin', a.garminLoad && tal(a.garminLoad)], ['Aerob træningseffekt', a.te && tal(a.te, 1)], ['Watt i snit', a.watt && tal(a.watt)], ['Højdemeter', a.ascent != null ? `${tal(a.ascent)} m` : null], ['Kalorier', a.kcal && `${tal(a.kcal)} kcal`], ['Puls i procent af maks.', a.hard && `${tal(a.hard * 100)} %`]].filter((x) => x[1] != null && x[1] !== false && x[1] !== 0);
+    main(`<div class="btns"><button class="b" data-go="pas">‹ Alle pas</button></div><div class="two">
+      ${sec('Nøgletal', '', `<table>${facts.map(([k, v]) => `<tr><td>${k}</td><td><b>${v}</b></td></tr>`).join('')}</table>${a.load == null ? '<p class="sm" style="margin-top:10px">Passet har ingen pulsdata og tæller derfor ikke med i formkurven.</p>' : ''}`)}
+      ${same.length ? sec('Mod lignende pas', 'Tidligere pas med omtrent samme distance.', `<table><tr><th>Dato</th><th>Distance</th><th>${a.kmh ? 'Fart' : 'Tempo'}</th><th>Puls</th></tr>${[a, ...same].map((x, i) => `<tr><td>${i ? kort(x.d) : '<b>Dette pas</b>'}</td><td>${km(x)}</td><td>${speed(x)}</td><td>${x.avgHr ?? '–'}</td></tr>`).join('')}</table>`) : '<section></section>'}</div><div id="kurver"></div>`);
+    stream(a);
+  },
+
+  form() {
+    const { F, W, A, p } = M, f = F.at(-1);
+    if (!f) { hero('Form', 'Kurven kommer, når der er pas med puls.'); main(banner()); return; }
+    const top = F.reduce((b, x) => (x.ctl > b.ctl ? x : b));
+    hero(an.tone(f.tsb), `Overskuddet er ${f.tsb > 0 ? '+' : ''}${tal(f.tsb)}. Konditionen toppede ${kort(top.d)} med ${tal(top.ctl)}.`, fig(tal(f.ctl), '', 'Kondition') + fig(tal(f.atl), '', 'Træthed') + fig(tal(W.at(-1).load), '', 'Belastning i denne uge'), true);
+    formChart($('#hc'), F.slice(-180), true);
+    const E = an.efficiency(A), med = E.map((_, i) => an.median(E.slice(Math.max(0, i - 4), i + 1).map((x) => x.v)));
+    const hist = [0, 0, 0, 0, 0], L = A.filter((a) => a.d > addDays(M.today, -56) && a.avgHr), real = L.filter((a) => a.zones), useReal = real.length >= L.length / 2;
+    if (useReal) real.forEach((a) => a.zones.forEach((v, i) => { hist[i] += v / 60; })); else L.forEach((a) => { hist[Math.max(0, p.floors.findLastIndex((z) => a.avgHr >= z))] += a.min; });
+    main(`${banner()}<div class="two">
+      ${sec('Overskud dag for dag', 'Over nul er du frisk. Under −20 er du hårdt belastet.', '<div id="tsb"></div>')}
+      ${sec('Belastning pr. uge', 'Minutter vægtet efter puls.', '<div id="wl"></div>')}
+      ${E.length > 3 ? sec('Løbeøkonomi', 'Meter pr. pulsslag på løbeture over 4 km. Stiger linjen, løber du hurtigere ved samme puls.', '<div id="ef"></div>') : ''}
+      ${L.length ? sec('Tid i pulszoner', `De sidste 8 uger, ${useReal ? 'målt af uret' : 'fordelt efter passenes gennemsnitspuls'}.`, zoneRows(hist)) : ''}</div>
+      ${sec('Sådan regnes det', '', `<p>Belastningen af et pas er minutter gange pulsreserve, hvor høj puls vejer mest (Banisters TRIMP). Kondition er et vægtet snit over 42 dage, træthed over 7 dage, og overskud er forskellen.</p><p style="margin-top:8px">Makspuls ${p.max} (${p.maxFrom}), hvilepuls ${p.rest} (${p.restFrom}). ${M.noHr ? `${M.noHr} pas uden puls tæller ikke med. ` : ''}${F.length < 60 ? 'Kurven har under to måneders data, så niveauet er stadig ved at finde sig selv.' : ''}</p><div class="btns"><button class="b" data-go="opsaetning">Ret puls</button></div>`)}`);
+    const x = F.slice(-90); line($('#tsb'), { labels: x.map((d) => kort(d.d)), long: x.map((d) => kort(d.d)), series: [{ name: 'Overskud', color: 'var(--accent)', vals: x.map((d) => d.tsb), area: true }], fmt: (v) => tal(v), zero: true, label: 'Overskud pr. dag' });
+    bars($('#wl'), { labels: W.map((w) => kort(w.w)), long: W.map((w) => `Uge fra ${kort(w.w)}`), stacks: [{ name: 'Belastning', color: 'var(--accent)', vals: W.map((w) => w.load) }], fmt: (v) => tal(v), label: 'Belastning pr. uge', top: true });
+    if ($('#ef')) line($('#ef'), { labels: E.map((e) => kort(e.d)), long: E.map((e) => `${kort(e.d)} · ${tid(e.pace)} /km · puls ${e.hr}`), series: [{ name: 'Median af 5 ture', color: C.run, vals: med }, { name: 'Tur', color: C.run, vals: E.map((e) => e.v), dots: true }], fmt: (v) => tal(v, 2), label: 'Meter pr. pulsslag' });
+  },
+
+  maal() {
+    const { G, today } = M;
+    if (!G) { hero('Intet mål endnu', 'Vælg det løb, der betyder mest.'); main(`<div class="btns"><button class="b p" data-go="opsaetning">Vælg mål</button></div>`); return; }
+    const done = G.days < 0, cur = G.phases.find((x) => x.from <= today && x.to >= today);
+    hero(esc(G.name), `${lang(G.date)[0].toUpperCase()}${lang(G.date).slice(1)} ${G.date.slice(0, 4)} · ${esc(G.dist.navn)}`, done ? '' : fig(tal(G.days), '', 'dage tilbage') + fig(tal(Math.floor(G.days / 7)), '', 'hele uger') + (G.target ? fig(esc(G.target), '', 'måltid') : '') + (G.best ? fig(esc(G.best), '', 'bedste tid') : ''));
+    const total = G.phases.reduce((a, x) => a + x.days, 0) || 1;
+    main(`${banner()}<div class="two">
+      ${sec('Længste pas mod løbsdistancen', 'De sidste 90 dage.', G.legs.map((l) => `<div class="leg"><div><h3>${an.GRENE[l.s]}</h3><span class="num">${l.top ? km(l.top) : 'Ingen'} <span class="sm">af ${l.s === 'swim' ? `${tal(l.need)} m` : `${tal(l.need / 1000, l.need % 1000 ? 1 : 0)} km`}</span></span></div><div class="track" style="display:block"><i style="--c:${C[l.s]};width:${l.pct * 100}%"></i></div><span class="sm">${l.top ? `${kort(l.top.d)} · ${speed(l.top)}` : ''}</span></div>`).join(''))}
+      ${sec('Snit pr. uge', 'De sidste 28 dage.', `<table><tr><th>Gren</th><th>Distance</th><th>Tid</th></tr>${G.legs.map((l) => `<tr><td><i class="dot" style="--c:${C[l.s]}"></i>${an.GRENE[l.s]}</td><td>${tal(l.weekKm, 1)} km</td><td>${timer(l.weekMin)}</td></tr>`).join('')}</table>`)}</div>
+      ${done ? '' : sec('Vejen til løbsdagen', `Et forslag regnet baglæns fra løbet, ikke en træningsplan.${cur ? ` Lige nu: ${cur.name.toLowerCase()}.` : ''}`, `<div class="phases" aria-hidden="true">${G.phases.map((x) => `<i class="${x === cur ? 'on' : ''}" style="flex:${x.days / total}"></i>`).join('')}</div><table>${G.phases.map((x) => `<tr><td>${x === cur ? `<b>${x.name}</b>` : x.name}</td><td>${kort(x.from)} – ${kort(x.to)}</td><td>${Math.round(x.days / 7)} uger</td></tr>`).join('')}</table>`)}
+      <div class="btns"><button class="b" data-go="opsaetning">Ret målet</button></div>`);
+  },
+
+  helbred() {
+    const H = S.health, from = addDays(M.today, -89), all = Array.from({ length: 90 }, (_, i) => addDays(from, i)), has = (k) => all.some((d) => H[d]?.[k] != null), any = ['sleep', 'hrv', 'rhr', 'bbMax', 'stress', 'vo2Run'].some(has);
+    const late = (k) => { const d = all.findLast((x) => H[x]?.[k] != null); return d ? H[d][k] : null; };
+    const errs = S.healthErr.length ? `<div class="note"><p><b>${S.healthErr.some((e) => e.code === 'gammel-proxy') ? 'Proxyen fra TriQuest henter kun træninger' : 'Noget kunne ikke hentes'}</b></p>${S.healthErr.map((e) => `<p>${esc(e.label)}: ${esc(e.message)}</p>`).join('')}<div class="btns"><a href="https://github.com/SebastianBalslev/formkurve#kom-i-gang" target="_blank" rel="noopener">Åbn vejledningen</a></div></div>` : '';
+    if (!any) {
+      hero('Helbred', 'Søvn, HRV, hvilepuls, stress, Body Battery og VO₂max.');
+      main(`${errs}${sec('Her er ingen data endnu', S.preview ? 'Forhåndsvisningen har kun dine træninger, for der ligger ingen søvn- eller pulsmålinger i den Garmin-forbindelse, de er hentet fra. Når programmet er forbundet med din egen nøgle, henter det de sidste 120 dage.' : S.conn?.apiKey ? 'Tryk på hent-knappen øverst. Garmin leverer kun det, dit ur måler, og HRV kræver, at du sover med uret på.' : 'Forbind til Garmin, så hentes de sidste 120 dage.', S.preview ? '' : '<div class="btns"><button class="b" data-go="opsaetning">Gå til opsætning</button></div>')}`);
+      return;
+    }
+    const low = M.rec.filter((r) => r.status === 'lav');
+    hero(!M.rec.length ? 'Helbred' : low.length ? `${low.map((r) => r.name).join(' og ')} afviger` : 'Alt ser normalt ud', M.rec.length ? 'Seneste måling mod dit eget normale niveau.' : 'Ingen målinger de sidste to dage.', (late('sleep') ? fig(tal(late('sleep') / 60, 1), 't', 'søvn') : '') + (late('hrv') ? fig(tal(late('hrv')), 'ms', 'HRV') : '') + (late('rhr') ? fig(tal(late('rhr')), '', 'hvilepuls') : '') + (late('bbMax') ? fig(tal(late('bbMax')), '', 'højeste Body Battery') : ''));
+    const col = (k) => all.map((d) => H[d]?.[k] ?? null), lab = all.map(kort), n30 = all.slice(-30);
+    main(`${errs}${M.rec.length ? sec('Restitution', 'Normalniveauet er medianen af de 28 forrige dage.', signals()) : ''}<div class="two">
+      ${has('sleep') ? sec('Søvn', 'De sidste 30 nætter.', `<div id="g1l"></div><div id="g1"></div>`) : ''}${has('hrv') ? sec('HRV om natten', has('hrvLow') ? 'Feltet er dit normale område ifølge Garmin.' : '', '<div id="g2"></div>') : ''}
+      ${has('rhr') ? sec('Hvilepuls', 'De sidste 90 dage.', '<div id="g3"></div>') : ''}${has('stress') ? sec('Stress', 'Dagens gennemsnit, 0 til 100.', '<div id="g4"></div>') : ''}
+      ${has('bbMax') ? sec('Body Battery', 'Dagens højeste og laveste.', `${legend([{ name: 'Højeste', color: 'var(--swim)' }, { name: 'Laveste', color: 'var(--bike)' }])}<div id="g5"></div>`) : ''}${has('vo2Run') || has('vo2Bike') ? sec('VO₂max', 'Urets skøn.', `${has('vo2Bike') ? legend([{ name: 'Løb', color: C.run }, { name: 'Cykling', color: C.bike }]) : ''}<div id="g6"></div>`) : ''}</div>`);
+    const one = (id, k, name, color, o = {}) => $(id) && line($(id), { labels: lab, series: [{ name, color, vals: col(k) }], fmt: (v) => tal(v), label: name, ...o });
+    if ($('#g1')) {
+      const stg = [['deep', 'Dyb', 'var(--swim)'], ['rem', 'REM', 'var(--bike)'], ['light', 'Let', 'var(--run)']], use = n30.some((d) => H[d]?.deep != null) ? stg : [['sleep', 'Søvn', 'var(--swim)']];
+      const st = use.map(([k, name, color]) => ({ name, color, vals: n30.map((d) => (H[d]?.[k] == null ? null : H[d][k] / 60)) }));
+      if (use.length > 1) $('#g1l').innerHTML = legend(st);
+      bars($('#g1'), { labels: n30.map(kort), stacks: st, fmt: t1, axis: (v) => `${tal(v)} t`, label: 'Søvn pr. nat' });
+    }
+    one('#g2', 'hrv', 'HRV', 'var(--accent)', { band: has('hrvLow') ? { lo: col('hrvLow'), hi: col('hrvHigh') } : null, fmt: (v) => `${tal(v)} ms`, axis: (v) => tal(v) }); one('#g3', 'rhr', 'Hvilepuls', 'var(--accent)'); one('#g4', 'stress', 'Stress', 'var(--accent)');
+    if ($('#g5')) line($('#g5'), { labels: lab, series: [{ name: 'Højeste', color: 'var(--swim)', vals: col('bbMax') }, { name: 'Laveste', color: 'var(--bike)', vals: col('bbMin') }], fmt: (v) => tal(v), label: 'Body Battery' });
+    if ($('#g6')) line($('#g6'), { labels: lab, series: [{ name: 'Løb', color: C.run, vals: col('vo2Run') }, ...(has('vo2Bike') ? [{ name: 'Cykling', color: C.bike, vals: col('vo2Bike') }] : [])], fmt: (v) => tal(v, 1), label: 'VO2max' });
+  },
+
+  aar() {
+    const years = [...new Set(M.A.map((a) => +a.d.slice(0, 4)))].sort((a, b) => b - a), cur = +M.today.slice(0, 4);
+    S.year = years.includes(S.year) ? S.year : years[0] ?? cur;
+    const Y = an.yearStats(M.A, S.year, M.today), mo = an.months(M.A, S.year), R = an.records(M.A.filter((a) => a.d.startsWith(S.year)));
+    hero(`${S.year} i tal`, Y.first ? `Fra ${kort(Y.first)}, hvor de første data ligger.` : '', fig(tal(Y.min / 60), 't', 'træning') + fig(tal(Y.km), 'km', 'i alt') + fig(Y.n, '', 'pas') + fig(Y.active, '', 'aktive dage'));
+    const mx = Math.max(1, ...Object.values(Y.day)), shade = (m) => `color-mix(in oklab,var(--accent) ${Math.round(28 + 72 * Math.min(1, m / Math.min(mx, 120)))}%,var(--soft))`;
+    const months = mo.map((m, i) => i).filter((i) => mo[i].n || (Y.first && `${S.year}-${String(i + 1).padStart(2, '0')}` > Y.first.slice(0, 7) && `${S.year}-${String(i + 1).padStart(2, '0')}` <= M.today.slice(0, 7)));
+    main(`${banner()}${years.length > 1 ? `<div class="chips" role="group" aria-label="Vælg år">${years.map((y) => `<button data-y="${y}" aria-pressed="${y === S.year}">${y}</button>`).join('')}</div>` : ''}<div class="two">
+      ${sec('Timer pr. måned', '', `${legend(stacks(mo))}<div id="mo"></div>`)}
+      ${sec('Fordelt på grene', '', `<table><tr><th>Gren</th><th>Pas</th><th>Tid</th><th>Km</th></tr>${SP.filter((s) => Y.sport[s].n).map((s) => `<tr><td><i class="dot" style="--c:${C[s]}"></i>${an.GRENE[s]}</td><td>${Y.sport[s].n}</td><td>${tal(Y.sport[s].min / 60, 1)} t</td><td>${tal(Y.sport[s].km, 1)}</td></tr>`).join('')}</table>`)}
+      ${sec('Højdepunkter', '', `${['run', 'bike', 'swim'].map((s) => Y.longest[s] && row(Y.longest[s])).filter(Boolean).join('')}<p class="sm" style="margin-top:12px">${Y.bigWeek ? `Største uge: ${timer(Y.bigWeek.min)} i ugen fra ${kort(Y.bigWeek.w)}` : ''} ${Y.streak > 1 ? `Længste stime: ${Y.streak} dage i træk til ${kort(Y.streakEnd)}` : ''}</p>`)}
+      ${R.length ? sec('Hurtigste stræk', 'Bedste delstrækninger i årets pas ifølge Garmin.', `<table>${R.map((r) => `<tr><td>${r.name}</td><td><b>${tid(r.sec)}</b></td><td>${kort(r.a.d)}</td></tr>`).join('')}</table>`) : ''}</div>
+      ${sec('Hver eneste dag', 'Jo stærkere farve, jo længere tid. Fuld farve er to timer eller mere.', `<div class="heat">${months.map((i) => { const pre = `${S.year}-${String(i + 1).padStart(2, '0')}`, n = new Date(Date.UTC(S.year, i + 1, 0)).getUTCDate(); return `<div><h3>${MDR[i][0].toUpperCase() + MDR[i].slice(1)}</h3><div class="mon">${'<b></b>'.repeat(weekday(`${pre}-01`))}${Array.from({ length: n }, (_, k) => { const d = `${pre}-${String(k + 1).padStart(2, '0')}`, m = Y.day[d]; return `<i title="${kort(d)}${m ? `: ${timer(m)}` : ''}" class="${d === M.today ? 't' : ''}" ${m ? `style="background:${shade(m)}"` : ''}></i>`; }).join('')}</div></div>`; }).join('')}</div>`)}`);
+    bars($('#mo'), { labels: MD.map((m) => m.slice(0, 3)), long: MDR.map((m) => `${m} ${S.year}`), stacks: stacks(mo), fmt: t1, axis: (v) => `${tal(v)} t`, label: 'Timer pr. måned' });
+    document.querySelectorAll('[data-y]').forEach((b) => { b.onclick = () => { S.year = +b.dataset.y; render(true); }; });
+  },
+
+  opsaetning() {
+    const c = S.conn, g = S.set.goal ?? {}, on = c?.apiKey && c.connectedAt;
+    hero('Opsætning', 'Alt gemmes kun i denne browser.');
+    const steps = `<ol><li>Log ind på Garmin Connect i en browser, og åbn <a href="${GARMIN.keyPage}" target="_blank" rel="noopener">siden med personlige API-nøgler</a>.</li><li>Tryk Create Key, vælg hvor længe den gælder, og kopiér nøglen. Den vises kun én gang.</li><li>Indsæt nøglen her sammen med adressen på din Cloudflare-proxy. Det er den samme som i TriQuest.</li></ol><p class="sm">Garmin giver kun én nøgle ad gangen. Laver du en ny, skal den også ind i TriQuest.</p>`;
+    main(`<div class="two">
+      ${sec('Garmin Connect', S.preview ? 'Forhåndsvisningen kan ikke hente fra Garmin. Forbind først, når programmet ligger på din egen side.' : on ? `Forbundet. ${S.raw.length} pas gemt${c.lastSync ? `, senest hentet ${kort(iso(c.lastSync))} kl. ${klok(c.lastSync)}` : ''}.` : 'Samme forbindelse som i TriQuest: personlig API-nøgle og din egen proxy.',
+        S.preview ? '' : on ? `<div class="btns"><button class="b p" id="hent" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Henter …' : 'Hent nu'}</button><button class="b" id="helt">Hent alt forfra</button><button class="b" id="afbryd">Afbryd</button></div><form id="pf"><label for="px2">Proxy-adresse<small>Skift den her, hvis Formkurve skal have sin egen proxy.</small></label><input id="px2" type="url" autocomplete="off" value="${esc(c.proxyUrl)}"><div class="btns"><button class="b" type="submit">Skift proxy</button></div></form><p class="err" id="kerr" hidden></p>${S.syncErr ? `<p class="err">${esc(S.syncErr)}</p>` : ''}${S.healthErr.map((e) => `<p class="err">${esc(e.label)}: ${esc(e.message)}</p>`).join('')}`
+          : `${S.triquest ? '<div class="note"><p><b>TriQuest er allerede forbundet i denne browser.</b> Du kan bruge samme nøgle og proxy.</p><div class="btns"><button class="b p" id="tq">Brug forbindelsen fra TriQuest</button></div></div>' : ''}<details ${S.triquest ? '' : 'open'}><summary style="min-height:44px;padding-top:10px;cursor:pointer">Forbind med nøgle</summary>${steps}<form id="kf"><label for="k">Personlig API-nøgle</label><input id="k" type="password" autocomplete="off" spellcheck="false"><label for="px">Proxy-adresse<small>For eksempel https://triquest.dit-navn.workers.dev</small></label><input id="px" type="url" autocomplete="off"><div class="btns"><button class="b p" type="submit">Forbind</button></div></form></details><p class="err" id="kerr" hidden></p>`)}
+      ${sec('Dit mål', '', `<form id="gf"><label for="g-n">Løb</label><input id="g-n" value="${esc(g.name)}"><div class="f2"><div><label for="g-d">Dato</label><input id="g-d" type="date" value="${esc(g.date)}"></div><div><label for="g-t">Distance</label><select id="g-t">${Object.entries(an.DISTANCER).map(([k, d]) => `<option value="${k}" ${g.type === k ? 'selected' : ''}>${d.navn}</option>`).join('')}</select></div><div><label for="g-m">Måltid</label><input id="g-m" placeholder="11:30" value="${esc(g.target)}"></div><div><label for="g-b">Bedste tid</label><input id="g-b" value="${esc(g.best)}"></div></div></form>`)}
+      ${sec('Puls', `Bruges til belastning og zoner. Lader du felterne stå tomme, bruges ${M.p.max} (${M.p.maxFrom}) og ${M.p.rest} (${M.p.restFrom}).`, `<div class="f2"><div><label for="h-m">Makspuls</label><input id="h-m" type="number" inputmode="numeric" min="120" max="230" value="${S.set.hrMax ?? ''}"></div><div><label for="h-r">Hvilepuls</label><input id="h-r" type="number" inputmode="numeric" min="25" max="100" value="${S.set.hrRest ?? ''}"></div></div>`)}
+      ${sec('Udseende og vaner', '', `<label id="fl">Farve</label><div class="sw" role="group" aria-labelledby="fl">${[['blaa', '#1d3fd0', 'Blå'], ['petrol', '#006a70', 'Petrol'], ['blomme', '#7a2467', 'Blomme'], ['grafit', '#2d3340', 'Grafit']].map(([k, h, n]) => `<button data-c="${k}" style="background:${h}" aria-label="${n}" aria-pressed="${S.set.hero === k}"></button>`).join('')}</div><label for="va">Daglige vaner<small>Én pr. linje, højst seks</small></label><textarea id="va" rows="4">${esc(S.set.habits.join('\n'))}</textarea>`)}</div>
+      ${S.preview ? '' : sec('Slet data', 'Fjerner nøgle, pas, helbredsdata og indstillinger fra denne browser. Garmin røres ikke.', '<div class="btns"><button class="b" id="slet">Slet alt her</button></div>')}`);
+    const put = async (o) => { S.set = { ...S.set, ...o }; await lager.set('settings', S.set); compute(); };
+    const bind = (id, fn) => { $(id).onchange = (e) => fn(e.target.value.trim()); };
+    for (const [id, k] of [['#g-n', 'name'], ['#g-d', 'date'], ['#g-t', 'type'], ['#g-m', 'target'], ['#g-b', 'best']]) bind(id, (v) => put({ goal: { ...S.set.goal, [k]: v } }).then(() => toast('Gemt')));
+    $('#gf').onsubmit = (e) => e.preventDefault();
+    const hr = (lo, hi) => (v) => (+v >= lo && +v <= hi ? +v : null);
+    bind('#h-m', (v) => put({ hrMax: hr(120, 230)(v) }).then(() => toast('Gemt'))); bind('#h-r', (v) => put({ hrRest: hr(25, 100)(v) }).then(() => toast('Gemt')));
+    bind('#va', (v) => put({ habits: [...new Set(v.split('\n').map((x) => x.trim()).filter(Boolean))].slice(0, 6) }).then(() => toast('Gemt')));
+    document.querySelectorAll('[data-c]').forEach((b) => { b.onclick = () => put({ hero: b.dataset.c }).then(() => { look(); document.querySelectorAll('[data-c]').forEach((x) => x.setAttribute('aria-pressed', x === b)); }); });
+    if ($('#kf')) $('#kf').onsubmit = (e) => { e.preventDefault(); connect({ apiKey: $('#k').value.trim(), proxyUrl: $('#px').value.trim() || null }); };
+    if ($('#tq')) $('#tq').onclick = () => connect(S.triquest);
+    if ($('#pf')) $('#pf').onsubmit = (e) => { e.preventDefault(); connect({ apiKey: S.conn.apiKey, proxyUrl: $('#px2').value.trim() || null }); };
+    if ($('#hent')) $('#hent').onclick = () => sync();
+    if ($('#helt')) $('#helt').onclick = () => sync({ all: true });
+    if ($('#afbryd')) $('#afbryd').onclick = async () => { S.conn = null; await lager.set('conn', null); S.syncErr = null; S.healthErr = []; render(true); toast('Afbrudt. Dine hentede data er her stadig.'); };
+    if ($('#slet')) $('#slet').onclick = async (e) => { if (!e.target.dataset.ok) { e.target.dataset.ok = 1; e.target.textContent = 'Tryk igen for at slette alt'; return; } await lager.clear(); location.hash = ''; location.reload(); };
+  },
+};
+
+/* ---------- grafer, der bruges flere steder ---------- */
+function formChart(el, x) {
+  line(el, { labels: x.map((d) => kort(d.d)), series: [{ name: 'Kondition', color: '#fff', vals: x.map((d) => d.ctl), area: true, wide: true }, { name: 'Træthed', color: '#ffc36b', vals: x.map((d) => d.atl) }], fmt: (v) => tal(v), zero: true, h: 200, label: 'Kondition og træthed over tid' });
+  el.insertAdjacentHTML('afterbegin', legend([{ name: 'Kondition', color: '#fff' }, { name: 'Træthed', color: '#ffc36b' }]));
+}
+const weekChart = (el, W) => bars(el, { labels: W.map((w) => kort(w.w)), long: W.map((w) => `Uge fra ${kort(w.w)}`), stacks: stacks(W), fmt: t1, axis: (v) => `${tal(v)} t`, label: 'Timer pr. uge fordelt på grene', top: true });
+const zoneRows = (min) => { const T = min.reduce((a, b) => a + b, 0) || 1; return min.map((m, i) => `<div class="zone"><span>Zone ${i + 1}</span><div class="track"><i style="--c:var(--accent);width:${(m / T) * 100}%"></i></div><span>${Math.round((m / T) * 100)} %</span></div>`).join('') + `<p class="sm" style="margin-top:8px">Zonerne starter ved ${M.p.floors.join(', ')} slag/min (${M.p.floorsFrom}).</p>`; };
+const signals = () => `<div class="sig">${M.rec.map((r) => { const f = (v) => (r.fmt === 'timer' ? timer(v) : `${tal(v)}${r.unit ? ` ${r.unit}` : ''}`); return `<div><b>${r.name}</b><div class="num">${f(r.v)}</div><span class="sm ${r.status ? `st ${r.status}` : ''}">${r.base ? `normalt ${f(r.base)}` : 'for få målinger til at sammenligne'}</span></div>`; }).join('')}</div>`;
+
+async function stream(a) {
+  const el = $('#kurver'), key = `stream:${a.id}`, here = location.hash;
+  if (a.sport === 'other') return;
+  const say = (t) => { el.innerHTML = sec('Kurver fra passet', t); };
+  let s = S.streams[a.id] ?? await lager.get(key);
+  if (location.hash !== here) return;
+  if (s === undefined) {
+    if (!S.conn?.apiKey) return say('Puls, tempo, kilometertider og rute sekund for sekund hentes fra Garmin, når programmet er forbundet.');
+    say('Henter kurver fra Garmin …');
+    try {
+      const f = await client.file(a.garminId), { readFit } = await import('./fit.js');
+      s = f ? await readFit(f, a.start) : null;
+      await lager.set(key, s);
+    } catch (e) { if (location.hash === here) say(`Kurverne kunne ikke hentes. ${esc(e.message)}`); return; }
+    if (location.hash !== here) return;
+  }
+  if (!s) return say('Passet har ingen dataserie i Garmin.');
+  S.streams[a.id] = s;
+  const X = an.analyzeStream(s, a, M.p), step = Math.max(1, Math.ceil(s.t.length / 400)), ix = s.t.map((_, i) => i).filter((i) => i % step === 0);
+  const smooth = (l, w = 6) => l.map((_, i) => { const v = l.slice(Math.max(0, i - w), i + w + 1).filter((q) => q != null); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : null; });
+  const lab = ix.map((i) => tid(s.t[i])), tempo = s.spd && a.sport !== 'bike' ? smooth(s.spd).map((v) => (v > (a.sport === 'swim' ? 0.3 : 1.2) ? (a.sport === 'swim' ? 100 : 1000) / v : null)) : null;
+  el.innerHTML = `<div class="two">${s.hr ? sec('Puls', X.drift != null ? `Pulsdrift ${tal(X.drift, 1)} %. ${X.drift < 5 ? 'Under 5 % betyder, at du holdt niveauet hele vejen.' : 'Over 5 % betyder, at pulsen steg i forhold til farten undervejs.'}` : '', '<div id="s1"></div>') : ''}${tempo ? sec('Tempo', a.sport === 'swim' ? 'Tid pr. 100 meter.' : 'Tid pr. kilometer. Højere på grafen er hurtigere.', '<div id="s2"></div>') : s.spd ? sec('Fart', '', '<div id="s2b"></div>') : ''}
+    ${s.pwr ? sec('Watt', '', '<div id="s5"></div>') : ''}${X.zones ? sec('Tid i pulszoner', '', zoneRows(X.zones.map((v) => v / 60))) : ''}${X.splits.length ? sec('Kilometer for kilometer', '', `<div class="scroll" tabindex="0"><table><tr><th>Km</th><th>Tid</th><th>Puls</th></tr>${X.splits.map((k) => `<tr><td>${k.km}</td><td>${tid(k.sec)}</td><td>${k.hr ?? '–'}</td></tr>`).join('')}</table></div>`) : ''}${s.alt ? sec('Højde', '', '<div id="s3"></div>') : ''}
+    ${X.route ? sec('Rute', 'Kun formen, uden kort og stednavne.', `<svg viewBox="-.03 -.03 ${X.route.w + 0.06} ${X.route.h + 0.06}" style="width:100%;max-height:320px" role="img" aria-label="Rutens form"><path d="M${X.route.pts.map((q) => q.map((v) => v.toFixed(4)).join(' ')).join('L')}" fill="none" stroke="${C[a.sport]}" stroke-width="3" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>`) : ''}</div>`;
+  const g = (id, vals, name, color, o = {}) => $(id) && line($(id), { labels: lab, series: [{ name, color, vals: ix.map((i) => vals[i]) }], fmt: (v) => tal(v), label: name, ...o });
+  g('#s1', s.hr ?? [], 'Puls', 'var(--accent)'); if (tempo) g('#s2', tempo, 'Tempo', C[a.sport], { fmt: tid, invert: true });
+  if ($('#s2b')) g('#s2b', smooth(s.spd).map((v) => v && v * 3.6), 'Fart', C.bike, { fmt: (v) => `${tal(v, 1)} km/t`, axis: (v) => tal(v) });
+  if (s.pwr) g('#s5', smooth(s.pwr), 'Watt', 'var(--accent)'); if (s.alt) g('#s3', s.alt, 'Højde', 'var(--accent)', { fmt: (v) => `${tal(v)} m`, axis: (v) => tal(v) });
+}
+
+/* ---------- Garmin ---------- */
+async function connect({ apiKey, proxyUrl }) {
+  const err = (t) => { const e = $('#kerr'); if (e) { e.textContent = t; e.hidden = false; } };
+  if (!apiKey) return err('Indsæt din API-nøgle fra Garmin Connect.');
+  if (proxyUrl && !/^https:\/\/[^/]+\.[^/]+\/?$/.test(proxyUrl)) return err('Proxy-adressen skal ligne https://navn.dit-navn.workers.dev');
+  const old = S.conn;
+  toast('Forbinder …');
+  await lager.set('conn', { apiKey, proxyUrl });
+  try { await client.login(); } catch (e) {
+    S.conn = old; await lager.set('conn', old); // en fejl må ikke ødelægge en forbindelse, der virkede
+    return err(!proxyUrl && e.code === 'netværk' ? 'Garmin tillader ikke kald direkte fra en hjemmeside. Udfyld proxy-adressen, den er den samme som i TriQuest.' : e.message);
+  }
+  S.healthErr = [];
+  S.conn = { ...(await lager.get('conn')), connectedAt: Date.now() }; await lager.set('conn', S.conn);
+  render(true); await sync();
+}
+
+async function sync({ all = false, quiet = false } = {}) {
+  if (S.busy || !S.conn?.apiKey) return;
+  S.busy = true; S.syncErr = null; if (!quiet) toast('Henter fra Garmin …'); $('#sync')?.classList.add('spin');
+  try {
+    const today = iso(Date.now()), newest = S.raw.length ? iso(Math.max(...S.raw.map((a) => a.start))) : null;
+    const from = all || !newest ? addDays(today, -GARMIN.firstDays) : addDays(newest, -GARMIN.overlapDays);
+    const got = await client.activities(from, addDays(today, 1)), before = new Set(S.raw.map((a) => a.id));
+    const ids = new Set(got.map((a) => a.id));
+    S.raw = [...S.raw.filter((a) => iso(a.start) < from && !ids.has(a.id)), ...got]; // perioden erstattes, så rettelser og sletninger i Garmin følger med
+    await lager.set('activities', S.raw);
+    const hd = Object.keys(S.health).sort().at(-1), hf = all || !hd ? addDays(today, -GARMIN.healthDays) : addDays(hd < today ? hd : today, -GARMIN.healthOverlap);
+    const h = await client.health(hf, today); S.healthErr = h.errors;
+    S.health = mergeHealth(S.health, h.got); await lager.set('health', S.health);
+    if (h.got.zones) { S.zones = readZones(h.got.zones); await lager.set('zones', S.zones); }
+    S.conn = { ...(await lager.get('conn')), lastSync: Date.now() }; await lager.set('conn', S.conn);
+    const nye = got.filter((a) => !before.has(a.id)).length;
+    if (!quiet || nye) toast(nye ? `${nye} ${nye === 1 ? 'nyt pas' : 'nye pas'} hentet` : 'Alt er opdateret');
+  } catch (e) { S.syncErr = e.message; if (!quiet) toast(e.message); }
+  S.busy = false; compute();
+  if (!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) render(true); else $('#sync')?.classList.remove('spin');
+}
+
+/* ---------- ramme ---------- */
+let tt; function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(tt); tt = setTimeout(() => { e.hidden = true; }, 3200); }
+const look = () => { document.documentElement.dataset.hero = S.set.hero; };
+function render(keep) {
+  const h = decodeURIComponent(location.hash.slice(1)), one = h.match(/^pas-(.+)$/), page = one ? 'pas' : V[h] && h !== 'et' ? h : 'idag', y = scrollY;
+  clearCharts();
+  $('#nav').innerHTML = PAGES.map(([k, n]) => `<a href="#${k}" ${k === page ? 'aria-current="page"' : ''}>${I[k]}${n}</a>`).join('');
+  if (!S.raw.length && page !== 'opsaetning' && page !== 'helbred') {
+    hero('Se din form på én side', 'Formkurve henter dine træninger, din søvn og din puls fra Garmin og regner form, fremgang og balance ud.');
+    main(sec('Kom i gang', S.busy ? 'Henter dine træninger …' : S.triquest ? 'TriQuest er allerede forbundet i denne browser, så det tager ét tryk.' : 'Forbind på samme måde som i TriQuest.', S.busy ? '' : '<div class="btns"><button class="b p" data-go="opsaetning">Forbind til Garmin</button></div>'));
+  } else one ? V.et(one[1]) : V[page]();
+  document.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => { location.hash = b.dataset.go; }; });
+  scrollTo(0, keep ? y : 0);
+}
+addEventListener('hashchange', () => render());
+addEventListener('scroll', hideTip, { passive: true });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) auto(); });
+const auto = () => { if (S.conn?.connectedAt && Date.now() - (S.conn.lastSync ?? 0) > GARMIN.autoSyncMinutes * 60000) sync({ quiet: true }); else if (!document.hidden && S.raw.length && !S.preview && M.today !== iso(Date.now())) { compute(); render(true); } };
+
+const [raw, health, zones, conn, set, ticks] = await Promise.all(['activities', 'health', 'zones', 'conn', 'settings', 'ticks'].map((k) => lager.get(k)));
+Object.assign(S, { raw: raw ?? [], health: health ?? {}, zones: zones ?? null, conn: conn ?? null, set: { ...START, ...(set ?? {}) }, ticks: ticks ?? {} });
+if (!S.raw.length && !S.conn) {
+  S.triquest = await fraTriQuest();
+  try { const r = await fetch('data/snapshot.json'); if (r.ok) { S.preview = await r.json(); S.raw = S.preview.activities.map(toActivity); } } catch { /* ingen forhåndsvisning */ }
+}
+look(); compute(); render(); auto();
+if ('serviceWorker' in navigator && !S.preview && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

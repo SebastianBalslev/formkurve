@@ -1,0 +1,4 @@
+node_modules
+.DS_Store
+# Læg aldrig egne trænings- eller helbredsdata i repoet
+data/
