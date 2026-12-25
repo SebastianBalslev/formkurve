@@ -1,7 +1,8 @@
 import { lager, fraTriQuest } from './lager.js';
 import { createClient, toActivity, mergeHealth, readZones, GARMIN } from './garmin.js';
 import * as an from './analyse.js';
-import { iso, addDays, gap, weekday, kort, lang, klok, tal, timer, tid, MD, MDR } from './dato.js';
+import * as pl from './plan.js';
+import { iso, addDays, gap, weekday, monday, kort, lang, klok, tal, timer, tid, MD, MDR, DAG } from './dato.js';
 import { line, bars, legend, esc, clearCharts, hideTip } from './grafer.js';
 
 const $ = (s) => document.querySelector(s);
@@ -14,13 +15,13 @@ const I = {
   run: svg('<circle cx="15" cy="4.5" r="1.9"/><path d="m6 9 4-2 3.5 1.5-2.5 5 3.5 2.5v5M11 13.5 9 17H4.5M13.5 8.5 16 11h3"/>'),
   other: svg('<path d="M4 9v6M7 7v10M17 7v10M20 9v6M7 12h10"/>'),
   idag: svg('<path d="M4 11.5 12 5l8 6.5V20h-5.5v-5h-5v5H4z"/>'), pas: svg('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>'), form: svg('<path d="M3 17l5-6 4 3 8-9M15 5h5v5"/>'),
-  maal: svg('<path d="M6 21V4M6 5h12l-2.5 4L18 13H6"/>'), helbred: svg('<path d="M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.6 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>'), aar: svg('<path d="M4 6h16v14H4zM4 10.5h16M8.5 3.5V7M15.5 3.5V7"/>'),
+  maal: svg('<path d="M6 21V4M6 5h12l-2.5 4L18 13H6"/>'), helbred: svg('<path d="M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.6 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>'), plan: svg('<path d="M9 5H6v15h12V5h-3M9 3.5h6v3H9zM9 13l2 2 4-4"/>'), aar: svg('<path d="M4 6h16v14H4zM4 10.5h16M8.5 3.5V7M15.5 3.5V7"/>'),
   sync: svg('<path d="M20 11a8 8 0 0 0-14.3-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14.3 4L20 15M20 20v-5h-5"/>'), set: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
 };
-const PAGES = [['idag', 'I dag'], ['pas', 'Pas'], ['form', 'Form'], ['maal', 'Mål'], ['helbred', 'Helbred'], ['aar', 'År']];
-const START = { goal: { name: 'Ironman Nice', type: 'fuld', date: '2027-09-12', target: '', best: '' }, habits: [], hero: 'blaa', hrMax: null, hrRest: null };
+const PAGES = [['idag', 'I dag'], ['plan', 'Plan'], ['pas', 'Pas'], ['form', 'Form'], ['maal', 'Mål'], ['helbred', 'Helbred'], ['aar', 'År']];
+const START = { goal: { name: 'Ironman Nice', type: 'fuld', date: '2027-09-12', target: '', best: '' }, habits: [], hero: 'blaa', hrMax: null, hrRest: null, plan: null };
 
-const S = { raw: [], health: {}, zones: null, conn: null, set: START, ticks: {}, preview: null, busy: false, filter: 'alle', shown: 25, year: null, healthErr: [], syncErr: null, triquest: null, streams: {} };
+const S = { raw: [], health: {}, zones: null, conn: null, set: START, ticks: {}, preview: null, busy: false, week: null, open: null, editPlan: false, filter: 'alle', shown: 25, year: null, healthErr: [], syncErr: null, triquest: null, streams: {} };
 let M = {}; // beregnet model
 const client = createClient({ load: () => lager.get('conn'), save: async (c) => { S.conn = c; await lager.set('conn', c); } });
 
@@ -56,14 +57,43 @@ const V = {
       f ? fig(tal(f.ctl), '', 'Kondition') + fig(tal(f.atl), '', 'Træthed') + fig((f.tsb > 0 ? '+' : '') + tal(f.tsb), '', `Overskud: ${an.tone(f.tsb).toLowerCase()}`) + fig(tal(w.min / 60, 1), 't', 'Trænet i denne uge') : '', !!f);
     if (f) formChart($('#hc'), F.slice(-90), true);
     const hab = S.set.habits, tk = S.ticks[today] ?? [];
-    main(`${banner()}<div class="two">
+    main(`${banner()}${S.set.plan ? todayPlan() : sec('Dit træningsprogram', 'Få et program frem til dit mål, bygget på det, du træner nu.', '<div class="btns"><button class="b p" data-go="plan">Lav mit program</button></div>')}<div class="two">
       ${sec('Det siger tallene', '', `<ul class="say">${M.say.map((x) => `<li>${esc(x.t)}</li>`).join('') || '<li>Der skal nogle ugers træning til, før her kommer konklusioner.</li>'}</ul>`)}
       ${sec('Timer pr. uge', 'Ugerne går fra mandag til søndag.', `${legend(stacks(W))}<div id="wk"></div>`)}
       ${sec('Seneste pas', '', `${A.slice(0, 5).map(row).join('')}<div class="btns"><button class="b" data-go="pas">Se alle pas</button></div>`)}
       <div>${M.rec.length ? sec('Restitution', 'Seneste måling mod dit eget normale niveau de sidste 28 dage.', signals()) : ''}
       ${sec('Dagens vaner', hab.length ? `${tk.length} af ${hab.length} klaret i dag.` : 'Du har ikke valgt nogen vaner endnu.', hab.length ? hab.map((h, i) => `<label class="chk"><input type="checkbox" id="vane-${i}" data-h="${esc(h)}" ${tk.includes(h) ? 'checked' : ''}><span>${esc(h)}</span></label>`).join('') : '<div class="btns"><button class="b" data-go="opsaetning">Vælg vaner</button></div>')}</div></div>`);
-    weekChart($('#wk'), W);
+    weekChart($('#wk'), W); bindSessions();
     document.querySelectorAll('[data-h]').forEach((c) => { c.onchange = async () => { const s = new Set(S.ticks[today] ?? []); c.checked ? s.add(c.dataset.h) : s.delete(c.dataset.h); S.ticks[today] = [...s]; await lager.set('ticks', S.ticks); $('#main').querySelector('[data-h]').closest('section').querySelector('p').textContent = `${hab.filter((h) => s.has(h)).length} af ${hab.length} klaret i dag.`; }; });
+  },
+
+  plan() {
+    const plan = S.set.plan, g = S.set.goal, today = M.today;
+    if (!g?.date || g.date <= today) { hero('Vælg et mål først', 'Programmet regnes baglæns fra løbsdagen.'); main('<div class="btns"><button class="b p" data-go="opsaetning">Vælg mål</button></div>'); return; }
+    if (!plan || S.editPlan) { planForm(plan); return; }
+    const all = pl.allWeeks(plan), w0 = monday(today), last = all.at(-1).w;
+    if (!S.week || S.week < all[0].w || S.week > last) S.week = w0 < all[0].w ? all[0].w : w0 > last ? last : w0;
+    const i = all.findIndex((x) => x.w === S.week), W = all[i], X = pl.match(W, M.A, today), past = W.w <= today, race = W.left === 0;
+    hero(`Uge ${i + 1} af ${all.length}`, `${W.phase}${W.easy ? ' · let uge' : race ? ' · løbsuge' : ''} · ${kort(W.w)} til ${kort(addDays(W.w, 6))}`,
+      fig(tal(W.min / 60, 1), 't', 'planlagt') + (past ? fig(tal(X.doneMin / 60, 1), 't', 'trænet') : '') + fig(tal(W.left), '', W.left === 1 ? 'uge til løbet' : 'uger til løbet'));
+    const b = pl.behind(plan, M.A, today), seg = plan.segs.at(-1), moved = seg.date !== g.date || seg.type !== g.type;
+    main(`${banner()}<div class="wn"><button class="b" id="wp" aria-label="Forrige uge" ${i ? '' : 'disabled'}>‹</button><button class="b" id="wt" ${S.week === w0 || w0 < all[0].w || w0 > last ? 'disabled' : ''}>Denne uge</button><button class="b" id="wx" aria-label="Næste uge" ${i < all.length - 1 ? '' : 'disabled'}>›</button></div>
+      ${moved ? '<div class="note"><p><b>Dit mål er ændret, siden programmet blev lavet.</b></p><div class="btns"><button class="b p" id="re">Lav resten af programmet om</button></div></div>' : ''}
+      ${b ? `<div class="note"><p><b>Du har nået ${b.pct} % af planen de sidste tre uger.</b> Skru hellere ned og byg op igen end at jagte det, du mangler.</p><div class="btns"><button class="b p" id="ad">Tilpas til det, jeg når</button></div></div>` : ''}
+      <section>${X.ses.map(session).join('')}${X.extra.length ? `<h3 style="margin-top:22px">Trænet uden for planen</h3>${X.extra.map(row).join('')}` : ''}</section>
+      ${sec('Hele vejen til løbet', 'Planlagte timer pr. uge.', `${legend(planStacks(all))}<div id="pv"></div>`)}
+      <div class="two">${sec('Kalender', 'Hent resten af programmet som kalenderfil. Bruger du Google Kalender på telefonen, så brug i stedet linket på det enkelte pas, eller importér filen på en computer.', `<div class="btns"><button class="b" id="ic" ${S.preview ? 'disabled' : ''}>Hent kalenderfil</button></div>`)}
+      ${sec('Ret programmet', `Topper ved ${tal(seg.peak, seg.peak % 1 ? 1 : 0)} timer om ugen. Ændringer gælder fra næste mandag, og uger, du har trænet, røres ikke.`, '<div class="btns"><button class="b" id="ep">Ret timer og dage</button><button class="b" id="sp">Slet programmet</button></div>')}</div>
+      <p class="sm">Programmet følger almindelige principper for udholdenhedstræning og er ikke lavet af en træner. Få smerter eller sygdom vurderet, før du træner videre.</p>`);
+    bindSessions();
+    bars($('#pv'), { labels: all.map((x) => kort(x.w)), long: all.map((x, k) => `Uge ${k + 1} · ${x.phase}${x.easy ? ', let' : ''}`), stacks: planStacks(all), fmt: t1, axis: (v) => `${tal(v)} t`, label: 'Planlagte timer pr. uge' });
+    const go = (k) => () => { S.week = k; S.open = null; render(true); };
+    $('#wp').onclick = go(addDays(S.week, -7)); $('#wx').onclick = go(addDays(S.week, 7)); $('#wt').onclick = go(w0);
+    $('#ep').onclick = () => { S.editPlan = true; render(); };
+    if ($('#re')) $('#re').onclick = () => savePlan(pl.revise(plan, seg, g, today), 'Programmet er lavet om');
+    if ($('#ad')) $('#ad').onclick = () => savePlan(pl.revise(plan, seg, g, today, b.actual), 'Programmet er tilpasset fra næste uge');
+    $('#ic').onclick = () => { const l = all.flatMap((x) => x.ses).filter((x) => x.d >= today && !x.skip); download('formkurve.ics', pl.ics(l, new Date().toISOString().replace(/[-:]|\.\d+/g, '')), 'text/calendar'); };
+    $('#sp').onclick = (e) => { if (!e.target.dataset.ok) { e.target.dataset.ok = 1; e.target.textContent = 'Tryk igen for at slette'; return; } S.week = null; savePlan(null, 'Programmet er slettet'); };
   },
 
   pas() {
@@ -179,6 +209,7 @@ const V = {
       ${sec('Dit mål', '', `<form id="gf"><label for="g-n">Løb</label><input id="g-n" value="${esc(g.name)}"><div class="f2"><div><label for="g-d">Dato</label><input id="g-d" type="date" value="${esc(g.date)}"></div><div><label for="g-t">Distance</label><select id="g-t">${Object.entries(an.DISTANCER).map(([k, d]) => `<option value="${k}" ${g.type === k ? 'selected' : ''}>${d.navn}</option>`).join('')}</select></div><div><label for="g-m">Måltid</label><input id="g-m" placeholder="11:30" value="${esc(g.target)}"></div><div><label for="g-b">Bedste tid</label><input id="g-b" value="${esc(g.best)}"></div></div></form>`)}
       ${sec('Puls', `Bruges til belastning og zoner. Lader du felterne stå tomme, bruges ${M.p.max} (${M.p.maxFrom}) og ${M.p.rest} (${M.p.restFrom}).`, `<div class="f2"><div><label for="h-m">Makspuls</label><input id="h-m" type="number" inputmode="numeric" min="120" max="230" value="${S.set.hrMax ?? ''}"></div><div><label for="h-r">Hvilepuls</label><input id="h-r" type="number" inputmode="numeric" min="25" max="100" value="${S.set.hrRest ?? ''}"></div></div>`)}
       ${sec('Udseende og vaner', '', `<label id="fl">Farve</label><div class="sw" role="group" aria-labelledby="fl">${[['blaa', '#1d3fd0', 'Blå'], ['petrol', '#006a70', 'Petrol'], ['blomme', '#7a2467', 'Blomme'], ['grafit', '#2d3340', 'Grafit']].map(([k, h, n]) => `<button data-c="${k}" style="background:${h}" aria-label="${n}" aria-pressed="${S.set.hero === k}"></button>`).join('')}</div><label for="va">Daglige vaner<small>Én pr. linje, højst seks</small></label><textarea id="va" rows="4">${esc(S.set.habits.join('\n'))}</textarea>`)}</div>
+      ${S.preview ? '' : sec('Backup', 'Gemmer mål, program, vaner og indstillinger i en fil. Garmin-nøglen er ikke med, og træningerne hentes igen fra Garmin.', '<div class="btns"><button class="b" id="bk">Hent backup</button><button class="b" id="rs">Gendan fra fil</button></div><input type="file" id="rf" accept=".json,application/json" aria-label="Vælg backupfil" hidden><p class="err" id="rerr" hidden></p>')}
       ${S.preview ? '' : sec('Slet data', 'Fjerner nøgle, pas, helbredsdata og indstillinger fra denne browser. Garmin røres ikke.', '<div class="btns"><button class="b" id="slet">Slet alt her</button></div>')}`);
     const put = async (o) => { S.set = { ...S.set, ...o }; await lager.set('settings', S.set); compute(); };
     const bind = (id, fn) => { $(id).onchange = (e) => fn(e.target.value.trim()); };
@@ -194,9 +225,68 @@ const V = {
     if ($('#hent')) $('#hent').onclick = () => sync();
     if ($('#helt')) $('#helt').onclick = () => sync({ all: true });
     if ($('#afbryd')) $('#afbryd').onclick = async () => { S.conn = null; await lager.set('conn', null); S.syncErr = null; S.healthErr = []; render(true); toast('Afbrudt. Dine hentede data er her stadig.'); };
+    if ($('#bk')) {
+      $('#bk').onclick = () => download(`formkurve-backup-${M.today}.json`, pl.makeBackup(S.set, S.ticks, M.today), 'application/json');
+      $('#rs').onclick = () => $('#rf').click();
+      $('#rf').onchange = async (e) => {
+        const f = e.target.files[0]; if (!f) return;
+        try { const o = pl.readBackup(await f.text()); S.set = { ...START, ...o.settings }; S.ticks = o.ticks; await lager.set('settings', S.set); await lager.set('ticks', S.ticks); look(); compute(); render(); toast('Backup gendannet'); } catch (x) { $('#rerr').textContent = x.message; $('#rerr').hidden = false; }
+        e.target.value = '';
+      };
+    }
     if ($('#slet')) $('#slet').onclick = async (e) => { if (!e.target.dataset.ok) { e.target.dataset.ok = 1; e.target.textContent = 'Tryk igen for at slette alt'; return; } await lager.clear(); location.hash = ''; location.reload(); };
   },
 };
+
+/* ---------- træningsprogram ---------- */
+const DG = DAG.map((d) => d[0].toUpperCase() + d.slice(1)), ST = { done: 'Gennemført', part: 'Kortere end planlagt', miss: 'Ikke registreret', skip: 'Sprunget over', plan: '' };
+const planStacks = (all) => ['swim', 'bike', 'run'].map((k) => ({ name: an.GRENE[k], color: C[k], vals: all.map((w) => w.ses.reduce((a, x) => a + (x.sport === k && !x.skip ? x.min : 0), 0) / 60) })).filter((x) => x.vals.some((v) => v));
+async function savePlan(plan, msg) { S.set = { ...S.set, plan }; S.editPlan = false; await lager.set('settings', S.set); render(true); toast(msg); }
+const pulsText = (x) => (x.sport !== 'run' || x.slot === 'runQ' || x.slot.startsWith('race') ? '' : `Zone 2 er puls ${M.p.floors[1]}–${M.p.floors[2] - 1}.`);
+function session(x) {
+  const w = x.id.slice(0, 10), isRace = x.sport === 'race', act = !x.block && !isRace;
+  return `<details class="ses ${x.status}" data-id="${esc(x.id)}" ${S.open === x.id ? 'open' : ''}><summary><span class="ic" style="--c:${isRace ? 'var(--hero)' : C[x.sport]}">${isRace ? I.maal : I[x.sport]}</span><span><h3>${esc(x.title)}</h3><span class="sm">${DG[weekday(x.d)]} ${kort(x.d)}${x.time ? ` kl. ${x.time.replace(':', '.')}` : ''}${ST[x.status] ? ` · <span class="stt">${ST[x.status]}</span>` : ''}</span></span><span class="r"><b>${x.min ? timer(x.block ? x.block.min : x.min) : ''}</b>${x.block ? `<span class="sm">af ${timer(x.min)}</span>` : ''}</span></summary>
+    <div class="sb"><p>${esc(x.text)} ${pulsText(x)}</p>${x.block ? x.block.acts.map(row).join('') : ''}
+    ${act ? `<label for="mv-${x.id}">Flyt til</label><select id="mv-${x.id}" data-mv>${DG.map((d, k) => `<option value="${addDays(w, k)}" ${addDays(w, k) === x.d ? 'selected' : ''}>${d} ${kort(addDays(w, k))}</option>`).join('')}</select>
+    <div class="btns"><button class="b" data-sk>${x.skip ? 'Tag med igen' : 'Spring over'}</button>${x.skip ? '' : `<button class="b" data-ez>${x.easy ? 'Tilbage til planen' : 'Gør rolig'}</button>`}</div>` : ''}
+    ${x.d >= M.today && !x.skip && !x.block ? `<p style="margin-top:12px"><a href="${esc(pl.googleUrl(x))}" target="_blank" rel="noopener">Føj til Google Kalender</a></p>` : ''}</div></details>`;
+}
+function bindSessions() {
+  document.querySelectorAll('.ses').forEach((el) => {
+    const id = el.dataset.id, cur = S.set.plan.edits?.[id] ?? {}, on = (q, ev, fn) => { const n = el.querySelector(q); if (n) n[ev] = fn; };
+    const edit = (o, msg) => { const n = Object.fromEntries(Object.entries({ ...cur, ...o }).filter(([, v]) => v)), e = { ...S.set.plan.edits, [id]: n }; if (!Object.keys(n).length) delete e[id]; S.open = id; savePlan({ ...S.set.plan, edits: e }, msg); };
+    el.ontoggle = () => { if (el.open) S.open = id; else if (S.open === id) S.open = null; };
+    on('[data-mv]', 'onchange', (e) => edit({ d: e.target.value }, 'Passet er flyttet'));
+    on('[data-sk]', 'onclick', () => edit({ skip: !cur.skip }, cur.skip ? 'Passet er med igen' : 'Passet er sprunget over'));
+    on('[data-ez]', 'onclick', () => edit({ easy: !cur.easy }, cur.easy ? 'Passet er som planlagt' : 'Passet er gjort roligt'));
+  });
+}
+function todayPlan() {
+  const p = S.set.plan, t = M.today, get = (d) => { const w = pl.week(p, monday(d)); return w ? pl.match(w, M.A, t).ses.filter((x) => x.d === d && !x.skip) : []; };
+  const now = get(t), next = get(addDays(t, 1)), low = M.rec.filter((r) => r.status === 'lav' && r.k !== 'stress'), hard = now.some((x) => x.status === 'plan' && !x.easy && (x.hard || x.min >= 90)), start = p.segs[0].from;
+  return sec('Dagens træning', t < start ? `Programmet begynder ${lang(start)}.` : t > p.segs.at(-1).date ? 'Programmet er slut. Vælg et nyt mål, når du er klar.' : now.length ? '' : 'Ingen planlagte pas i dag.', `${low.length && hard ? `<div class="note" style="margin:0 0 8px"><p><b>${low.map((r) => r.name).join(' og ')} afviger fra dit normale.</b> Overvej at gøre dagens pas roligt. Du mærker selv bedst, om du er klar.</p></div>` : ''}${now.map(session).join('')}${next.length ? `<h3 style="margin-top:18px">I morgen</h3>${next.map(session).join('')}` : ''}<div class="btns"><button class="b" data-go="plan">Se programmet</button></div>`);
+}
+function planForm(plan) {
+  const g = S.set.goal, old = plan?.segs?.at(-1), c = { ...pl.STANDARD, ...(old ?? {}) }, tri = !!an.DISTANCER[g.type]?.bike, full = M.W.slice(0, -1).slice(-4), avg = full.length ? full.reduce((a, w) => a + w.min, 0) / full.length : 0;
+  hero(plan ? 'Ret programmet' : 'Dit træningsprogram', `Frem mod ${esc(g.name)} ${kort(g.date)} ${g.date.slice(0, 4)}.`);
+  const sel = (id, v, t) => `<div><label for="${id}">${t}</label><select id="${id}">${DG.map((d, k) => `<option value="${k}" ${k === v ? 'selected' : ''}>${d}</option>`).join('')}</select></div>`;
+  const tm = (k, t) => `<div><label for="t-${k}">${t}</label><input id="t-${k}" type="time" value="${esc(c.times[k])}"></div>`;
+  main(`<form id="plf"><div class="two">${sec('Mængde', plan ? 'Ændringen gælder fra næste mandag.' : `Du træner nu cirka ${tal(avg / 60, 1)} timer om ugen. Programmet bygger videre derfra og stiger højst 10 % pr. uge.`, `<label for="pk">Timer om ugen, når det topper<small>Flere timer giver længere cykel- og løbeture.</small></label><input id="pk" type="number" inputmode="decimal" min="3" max="25" step="0.5" value="${c.peak}" required>`)}
+    ${sec('Dage', '', `<div class="f2">${tri ? sel('lb', c.longBike, 'Lang cykeltur') : ''}${sel('lr', c.longRun, 'Lang løbetur')}${sel('hd', c.hardDay, 'Intervalløb')}${sel('fri', c.rest, 'Hviledag')}</div>${tri ? `<fieldset><legend>Svømmedage</legend>${DG.map((d, k) => `<label class="day"><input type="checkbox" name="sw" value="${k}" ${c.swimDays.includes(k) ? 'checked' : ''}><span>${d.slice(0, 3)}</span></label>`).join('')}</fieldset>` : ''}`)}
+    ${sec('Tidspunkter', 'Valgfrit. Bruges i kalenderen. Uden tid bliver passet en heldagsbegivenhed.', `<div class="f2">${tri ? tm('swim', 'Svømning') : ''}${tm('hard', 'Intervalløb')}${tri ? tm('bike', 'Cykling') : ''}${tm('run', 'Andre løb')}</div>`)}</div>
+    <p class="err" id="perr" role="alert" hidden></p><div class="btns"><button class="b p" type="submit">${plan ? 'Gem ændringer' : 'Lav mit program'}</button>${plan ? '<button class="b" type="button" id="pc">Fortryd</button>' : ''}</div></form>`);
+  if ($('#pc')) $('#pc').onclick = () => { S.editPlan = false; render(); };
+  $('#plf').onsubmit = (e) => {
+    e.preventDefault();
+    const v = (id, d) => ($(id) ? +$(id).value : d), t = (k) => $(`#t-${k}`)?.value ?? '';
+    const cfg = { peak: v('#pk'), longBike: v('#lb', c.longBike), longRun: v('#lr'), hardDay: v('#hd'), rest: v('#fri'), swimDays: tri ? [...document.querySelectorAll('[name=sw]:checked')].map((x) => +x.value) : c.swimDays, times: { swim: t('swim'), hard: t('hard'), bike: t('bike'), run: t('run') } };
+    const long = tri ? [cfg.longBike, cfg.longRun, cfg.hardDay] : [cfg.longRun, cfg.hardDay];
+    const bad = new Set(long).size < long.length ? 'De lange ture og intervalløbet skal ligge på hver sin dag.' : [...long, ...(tri ? cfg.swimDays : [])].includes(cfg.rest) ? 'Hviledagen må ikke være en af træningsdagene.' : tri && !cfg.swimDays.length ? 'Vælg mindst én svømmedag.' : '';
+    if (bad) { $('#perr').textContent = bad; $('#perr').hidden = false; return; }
+    S.week = null; S.open = null; savePlan(pl.revise(plan, cfg, g, M.today, plan ? undefined : avg), plan ? 'Ændringerne er gemt' : 'Dit program er klar').then(() => scrollTo(0, 0));
+  };
+}
+function download(name, text, type) { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([text], { type })); a.href = u; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000); }
 
 /* ---------- grafer, der bruges flere steder ---------- */
 function formChart(el, x) {
@@ -290,7 +380,7 @@ function render(keep) {
   document.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => { location.hash = b.dataset.go; }; });
   scrollTo(0, keep ? y : 0);
 }
-addEventListener('hashchange', () => render());
+addEventListener('hashchange', () => { S.editPlan = false; S.open = null; render(); });
 addEventListener('scroll', hideTip, { passive: true });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) auto(); });
 const auto = () => { if (S.conn?.connectedAt && Date.now() - (S.conn.lastSync ?? 0) > GARMIN.autoSyncMinutes * 60000) sync({ quiet: true }); else if (!document.hidden && S.raw.length && !S.preview && M.today !== iso(Date.now())) { compute(); render(true); } };

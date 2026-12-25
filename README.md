@@ -5,6 +5,7 @@ Personligt træningsdashboard til Garmin-data. Ingen server og intet build-trin:
 | Side | Indhold |
 |---|---|
 | I dag | Kondition, træthed og overskud, ugens timer, konklusioner, restitution, daglige vaner |
+| Plan | Træningsprogram frem til målet. Pas krydses af, når de kommer ind fra Garmin, og kan flyttes, gøres rolige eller springes over |
 | Pas | Alle træninger. Hvert pas har puls, tempo, kilometertider, pulszoner, pulsdrift, højde og rutens form |
 | Form | Overskud, ugentlig belastning, løbeøkonomi, tid i zoner |
 | Mål | Nedtælling, længste pas mod løbsdistancen, ugesnit, forslag til faser |
@@ -30,6 +31,12 @@ Første gang hentes 400 dages træning og 120 dages helbredsdata. Derefter hente
 - **Makspuls**: din indstilling, ellers Garmins, ellers den højeste målte. **Hvilepuls**: din indstilling, ellers Garmins, ellers antaget 50.
 - **Løbeøkonomi**: meter pr. pulsslag på løbeture over 4 km, uden terrænløb.
 - **Restitution**: seneste værdi mod medianen af de 28 forrige dage. Det er en rettesnor, ikke lægelig rådgivning.
+
+- **Træningsprogram**: starter ved dit snit for de fire seneste hele uger (mindst 2,5 timer), stiger jævnt og højst 10 % pr. uge mod det timetal, du vælger, med en let uge hver fjerde uge og to ugers nedtrapning. Et pas regnes som gennemført ved mindst 60 % af den planlagte tid i samme gren og uge. Programmet er vejledende.
+
+## Backup
+
+*Opsætning → Backup* gemmer mål, program, vaner og indstillinger i en fil. Garmin-nøglen er ikke med.
 
 ## Privatliv
 
