@@ -5,7 +5,7 @@ Personligt træningsdashboard til Garmin-data. Ingen server og intet build-trin:
 | Side | Indhold |
 |---|---|
 | I dag | Kondition, træthed og overskud, ugens timer, konklusioner, restitution, daglige vaner |
-| Plan | Træningsprogram frem til målet. Pas krydses af, når de kommer ind fra Garmin, og kan flyttes, gøres rolige eller springes over |
+| Plan | Månedskalender med udførte og kommende pas. Træningsprogram frem til målet. Pas krydses af, når de kommer ind fra Garmin, og kan flyttes, gøres rolige eller springes over |
 | Pas | Alle træninger. Hvert pas har puls, tempo, kilometertider, pulszoner, pulsdrift, højde og rutens form |
 | Form | Overskud, ugentlig belastning, løbeøkonomi, tid i zoner |
 | Mål | Nedtælling, længste pas mod løbsdistancen, ugesnit, forslag til faser |

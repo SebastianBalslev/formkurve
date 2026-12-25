@@ -1,5 +1,5 @@
 // Gør appen brugbar uden net. Henter altid nyeste version først og bruger den gemte, når der ikke er forbindelse.
-const CACHE = 'formkurve-v2';
+const CACHE = 'formkurve-v3';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon.svg', 'vendor/fit-file-parser.js', ...['app', 'garmin', 'analyse', 'plan', 'grafer', 'dato', 'lager', 'normalize', 'fit', 'unzip'].map((f) => `src/${f}.js`)];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); });
 // GitHub Pages deler adresse med TriQuest: slet kun vores egne gamle caches.

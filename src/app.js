@@ -21,7 +21,7 @@ const I = {
 const PAGES = [['idag', 'I dag'], ['plan', 'Plan'], ['pas', 'Pas'], ['form', 'Form'], ['maal', 'Mål'], ['helbred', 'Helbred'], ['aar', 'År']];
 const START = { goal: { name: 'Ironman Nice', type: 'fuld', date: '2027-09-12', target: '', best: '' }, habits: [], hero: 'blaa', hrMax: null, hrRest: null, plan: null };
 
-const S = { raw: [], health: {}, zones: null, conn: null, set: START, ticks: {}, preview: null, busy: false, week: null, open: null, editPlan: false, filter: 'alle', shown: 25, year: null, healthErr: [], syncErr: null, triquest: null, streams: {} };
+const S = { raw: [], health: {}, zones: null, conn: null, set: START, ticks: {}, preview: null, busy: false, week: null, view: 'kal', month: null, day: undefined, open: null, editPlan: false, filter: 'alle', shown: 25, year: null, healthErr: [], syncErr: null, triquest: null, streams: {} };
 let M = {}; // beregnet model
 const client = createClient({ load: () => lager.get('conn'), save: async (c) => { S.conn = c; await lager.set('conn', c); } });
 
@@ -73,22 +73,25 @@ const V = {
     if (!plan || S.editPlan) { planForm(plan); return; }
     const all = pl.allWeeks(plan), w0 = monday(today), last = all.at(-1).w;
     if (!S.week || S.week < all[0].w || S.week > last) S.week = w0 < all[0].w ? all[0].w : w0 > last ? last : w0;
-    const i = all.findIndex((x) => x.w === S.week), W = all[i], X = pl.match(W, M.A, today), past = W.w <= today, race = W.left === 0;
-    hero(`Uge ${i + 1} af ${all.length}`, `${W.phase}${W.easy ? ' · let uge' : race ? ' · løbsuge' : ''} · ${kort(W.w)} til ${kort(addDays(W.w, 6))}`,
+    const cal = S.view === 'kal', i = all.findIndex((x) => x.w === S.week), W = all[i], X = pl.match(W, M.A, today), past = W.w <= today, race = W.left === 0;
+    if (cal) calHero(); else hero(`Uge ${i + 1} af ${all.length}`, `${W.phase}${W.easy ? ' · let uge' : race ? ' · løbsuge' : ''} · ${kort(W.w)} til ${kort(addDays(W.w, 6))}`,
       fig(tal(W.min / 60, 1), 't', 'planlagt') + (past ? fig(tal(X.doneMin / 60, 1), 't', 'trænet') : '') + fig(tal(W.left), '', W.left === 1 ? 'uge til løbet' : 'uger til løbet'));
     const b = pl.behind(plan, M.A, today), seg = plan.segs.at(-1), moved = seg.date !== g.date || seg.type !== g.type;
-    main(`${banner()}<div class="wn"><button class="b" id="wp" aria-label="Forrige uge" ${i ? '' : 'disabled'}>‹</button><button class="b" id="wt" ${S.week === w0 || w0 < all[0].w || w0 > last ? 'disabled' : ''}>Denne uge</button><button class="b" id="wx" aria-label="Næste uge" ${i < all.length - 1 ? '' : 'disabled'}>›</button></div>
+    const weekNav = `<div class="wn"><button class="b" id="wp" aria-label="Forrige uge" ${i ? '' : 'disabled'}>‹</button><button class="b" id="wt" ${S.week === w0 || w0 < all[0].w || w0 > last ? 'disabled' : ''}>Denne uge</button><button class="b" id="wx" aria-label="Næste uge" ${i < all.length - 1 ? '' : 'disabled'}>›</button></div>`;
+    main(`${banner()}<div class="seg" role="group" aria-label="Visning"><button data-vw="kal" aria-pressed="${cal}">Kalender</button><button data-vw="uge" aria-pressed="${!cal}">Uge</button></div>
       ${moved ? '<div class="note"><p><b>Dit mål er ændret, siden programmet blev lavet.</b></p><div class="btns"><button class="b p" id="re">Lav resten af programmet om</button></div></div>' : ''}
       ${b ? `<div class="note"><p><b>Du har nået ${b.pct} % af planen de sidste tre uger.</b> Skru hellere ned og byg op igen end at jagte det, du mangler.</p><div class="btns"><button class="b p" id="ad">Tilpas til det, jeg når</button></div></div>` : ''}
-      <section>${X.ses.map(session).join('')}${X.extra.length ? `<h3 style="margin-top:22px">Trænet uden for planen</h3>${X.extra.map(row).join('')}` : ''}</section>
+      ${cal ? calendar() : `${weekNav}<section>${X.ses.map((x) => session(x)).join('')}${X.extra.length ? `<h3 style="margin-top:22px">Trænet uden for planen</h3>${X.extra.map(row).join('')}` : ''}</section>`}
       ${sec('Hele vejen til løbet', 'Planlagte timer pr. uge.', `${legend(planStacks(all))}<div id="pv"></div>`)}
-      <div class="two">${sec('Kalender', 'Hent resten af programmet som kalenderfil. Bruger du Google Kalender på telefonen, så brug i stedet linket på det enkelte pas, eller importér filen på en computer.', `<div class="btns"><button class="b" id="ic" ${S.preview ? 'disabled' : ''}>Hent kalenderfil</button></div>`)}
+      <div class="two">${sec('Til din egen kalender', 'Hent resten af programmet som kalenderfil. Bruger du Google Kalender på telefonen, så brug i stedet linket på det enkelte pas, eller importér filen på en computer.', `<div class="btns"><button class="b" id="ic" ${S.preview ? 'disabled' : ''}>Hent kalenderfil</button></div>`)}
       ${sec('Ret programmet', `Topper ved ${tal(seg.peak, seg.peak % 1 ? 1 : 0)} timer om ugen. Ændringer gælder fra næste mandag, og uger, du har trænet, røres ikke.`, '<div class="btns"><button class="b" id="ep">Ret timer og dage</button><button class="b" id="sp">Slet programmet</button></div>')}</div>
       <p class="sm">Programmet følger almindelige principper for udholdenhedstræning og er ikke lavet af en træner. Få smerter eller sygdom vurderet, før du træner videre.</p>`);
     bindSessions();
     bars($('#pv'), { labels: all.map((x) => kort(x.w)), long: all.map((x, k) => `Uge ${k + 1} · ${x.phase}${x.easy ? ', let' : ''}`), stacks: planStacks(all), fmt: t1, axis: (v) => `${tal(v)} t`, label: 'Planlagte timer pr. uge' });
     const go = (k) => () => { S.week = k; S.open = null; render(true); };
-    $('#wp').onclick = go(addDays(S.week, -7)); $('#wx').onclick = go(addDays(S.week, 7)); $('#wt').onclick = go(w0);
+    document.querySelectorAll('[data-vw]').forEach((q) => { q.onclick = () => { S.view = q.dataset.vw; S.open = null; if (S.view === 'uge' && S.day) { const w = monday(S.day); if (w >= all[0].w && w <= last) S.week = w; } render(true); }; });
+    if (cal) bindCal(); else {
+    $('#wp').onclick = go(addDays(S.week, -7)); $('#wx').onclick = go(addDays(S.week, 7)); $('#wt').onclick = go(w0); }
     $('#ep').onclick = () => { S.editPlan = true; render(); };
     if ($('#re')) $('#re').onclick = () => savePlan(pl.revise(plan, seg, g, today), 'Programmet er lavet om');
     if ($('#ad')) $('#ad').onclick = () => savePlan(pl.revise(plan, seg, g, today, b.actual), 'Programmet er tilpasset fra næste uge');
@@ -245,7 +248,7 @@ async function savePlan(plan, msg) { S.set = { ...S.set, plan }; S.editPlan = fa
 const pulsText = (x) => (x.sport !== 'run' || x.slot === 'runQ' || x.slot.startsWith('race') ? '' : `Zone 2 er puls ${M.p.floors[1]}–${M.p.floors[2] - 1}.`);
 function session(x) {
   const w = x.id.slice(0, 10), isRace = x.sport === 'race', act = !x.block && !isRace;
-  return `<details class="ses ${x.status}" data-id="${esc(x.id)}" ${S.open === x.id ? 'open' : ''}><summary><span class="ic" style="--c:${isRace ? 'var(--hero)' : C[x.sport]}">${isRace ? I.maal : I[x.sport]}</span><span><h3>${esc(x.title)}</h3><span class="sm">${DG[weekday(x.d)]} ${kort(x.d)}${x.time ? ` kl. ${x.time.replace(':', '.')}` : ''}${ST[x.status] ? ` · <span class="stt">${ST[x.status]}</span>` : ''}</span></span><span class="r"><b>${x.min ? timer(x.block ? x.block.min : x.min) : ''}</b>${x.block ? `<span class="sm">af ${timer(x.min)}</span>` : ''}</span></summary>
+  return `<details class="ses ${x.status}" data-id="${esc(x.id)}" ${S.open === x.id ? 'open' : ''}><summary><span class="ic" style="--c:${isRace ? 'var(--hero)' : C[x.sport]}">${isRace ? I.maal : I[x.sport]}</span><span><h3>${esc(x.title)}</h3><span class="sm">${DG[weekday(x.block?.d ?? x.d)]} ${kort(x.block?.d ?? x.d)}${x.time && !x.block ? ` kl. ${x.time.replace(':', '.')}` : ''}${ST[x.status] ? ` · <span class="stt">${ST[x.status]}</span>` : ''}</span></span><span class="r"><b>${x.min ? timer(x.block ? x.block.min : x.min) : ''}</b>${x.block ? `<span class="sm">af ${timer(x.min)}</span>` : ''}</span></summary>
     <div class="sb"><p>${esc(x.text)} ${pulsText(x)}</p>${x.block ? x.block.acts.map(row).join('') : ''}
     ${act ? `<label for="mv-${x.id}">Flyt til</label><select id="mv-${x.id}" data-mv>${DG.map((d, k) => `<option value="${addDays(w, k)}" ${addDays(w, k) === x.d ? 'selected' : ''}>${d} ${kort(addDays(w, k))}</option>`).join('')}</select>
     <div class="btns"><button class="b" data-sk>${x.skip ? 'Tag med igen' : 'Spring over'}</button>${x.skip ? '' : `<button class="b" data-ez>${x.easy ? 'Tilbage til planen' : 'Gør rolig'}</button>`}</div>` : ''}
@@ -256,15 +259,57 @@ function bindSessions() {
     const id = el.dataset.id, cur = S.set.plan.edits?.[id] ?? {}, on = (q, ev, fn) => { const n = el.querySelector(q); if (n) n[ev] = fn; };
     const edit = (o, msg) => { const n = Object.fromEntries(Object.entries({ ...cur, ...o }).filter(([, v]) => v)), e = { ...S.set.plan.edits, [id]: n }; if (!Object.keys(n).length) delete e[id]; S.open = id; savePlan({ ...S.set.plan, edits: e }, msg); };
     el.ontoggle = () => { if (el.open) S.open = id; else if (S.open === id) S.open = null; };
-    on('[data-mv]', 'onchange', (e) => edit({ d: e.target.value }, 'Passet er flyttet'));
+    on('[data-mv]', 'onchange', (e) => { S.day = e.target.value; S.month = S.day.slice(0, 7); edit({ d: e.target.value }, 'Passet er flyttet'); });
     on('[data-sk]', 'onclick', () => edit({ skip: !cur.skip }, cur.skip ? 'Passet er med igen' : 'Passet er sprunget over'));
     on('[data-ez]', 'onclick', () => edit({ easy: !cur.easy }, cur.easy ? 'Passet er som planlagt' : 'Passet er gjort roligt'));
   });
 }
+/* Månedskalender: udførte pas ligger på den dag, de blev lavet, kommende på den planlagte dag. */
+function calDays(m) {
+  const from = monday(`${m}-01`), y = +m.slice(0, 4), mo = +m.slice(5), end = `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}`, out = {};
+  const at = (d) => (out[d] ??= { d, ses: [], extra: [] });
+  for (let w = from; w <= end; w = addDays(w, 7)) {
+    for (let i = 0; i < 7; i++) at(addDays(w, i));
+    const W = S.set.plan && pl.week(S.set.plan, w), X = W && pl.match(W, M.A, M.today);
+    if (X) { X.ses.forEach((x) => at(x.block?.d ?? x.d).ses.push(x)); X.extra.forEach((a) => at(a.d).extra.push(a)); } else M.A.filter((a) => a.d >= w && a.d <= addDays(w, 6)).forEach((a) => at(a.d).extra.push(a));
+  }
+  return Object.values(out);
+}
+const calInit = () => { S.month ??= M.today.slice(0, 7); if (S.day === undefined) S.day = M.today; };
+const calName = () => `${MDR[+S.month.slice(5) - 1][0].toUpperCase()}${MDR[+S.month.slice(5) - 1].slice(1)} ${S.month.slice(0, 4)}`;
+const calNameInit = () => { calInit(); return calName(); };
+function calHero() {
+  calInit();
+  const D = calDays(S.month).filter((x) => x.d.startsWith(S.month)), T = an.totals(M.A.filter((a) => a.d.startsWith(S.month))), left = D.flatMap((x) => x.ses).filter((x) => x.status === 'plan' && x.sport !== 'race');
+  hero(calName(), '', (T.n ? fig(tal(T.min / 60, 1), 't', 'trænet') + fig(T.n, '', 'pas lavet') : '') + (left.length ? fig(tal(left.reduce((a, x) => a + x.min, 0) / 60, 1), 't', 'planlagt endnu') + fig(left.length, '', 'pas foran dig') : ''));
+}
+function calendar() {
+  calInit();
+  const D = calDays(S.month), first = M.A.length ? M.A.at(-1).d.slice(0, 7) : M.today.slice(0, 7), plan = S.set.plan, end = plan ? plan.segs.at(-1).date.slice(0, 7) : M.today.slice(0, 7), lo = plan && plan.segs[0].from.slice(0, 7) < first ? plan.segs[0].from.slice(0, 7) : first, hi = end > M.today.slice(0, 7) ? end : M.today.slice(0, 7);
+  const mark = (c, k) => `<i class="${k}" style="--c:${c}"></i>`;
+  const cell = (x) => {
+    if (!x.d.startsWith(S.month)) return '<span></span>';
+    const ses = x.ses.filter((q) => q.status !== 'skip'), did = [...new Set([...ses.filter((q) => q.block).map((q) => q.sport), ...x.extra.map((a) => a.sport)])], todo = ses.filter((q) => !q.block);
+    const txt = [...did.map((q) => `${an.GRENE[q]} trænet`), ...todo.map((q) => (q.status === 'miss' ? `${q.title} ikke registreret` : q.sport === 'race' ? 'Løbsdag' : `${q.title} planlagt`))];
+    return `<button data-d="${x.d}" class="${x.d === M.today ? 'now' : ''}" aria-pressed="${x.d === S.day}" aria-label="${esc([lang(x.d), ...txt].join(', '))}"><b>${+x.d.slice(8)}</b><span class="mk">${did.map((q) => mark(C[q], 'on')).join('')}${todo.map((q) => (q.sport === 'race' ? mark('var(--accent)', 'race') : mark(C[q.sport], q.status === 'miss' ? 'miss' : 'todo'))).join('')}</span></button>`;
+  };
+  const day = S.day?.startsWith(S.month) ? D.find((x) => x.d === S.day) : null;
+  return `<div class="wn"><button class="b" id="mp" aria-label="Forrige måned" ${S.month > lo ? '' : 'disabled'}>‹</button><button class="b" id="mt" ${S.month === M.today.slice(0, 7) && S.day === M.today ? 'disabled' : ''}>I dag</button><button class="b" id="mx" aria-label="Næste måned" ${S.month < hi ? '' : 'disabled'}>›</button></div>
+    <div class="cal">${DG.map((d) => `<span class="wd">${d.slice(0, 3)}</span>`).join('')}${D.map(cell).join('')}</div>
+    <div class="legend ck">${['swim', 'bike', 'run', 'other'].filter((k) => k !== 'other' || M.A.some((a) => a.sport === 'other')).map((k) => `<span><i style="--c:${C[k]}"></i>${an.GRENE[k]}</span>`).join('')}</div>
+    <div class="legend ck mk"><span><i class="on" style="--c:var(--ink2)"></i>Trænet</span><span><i class="todo" style="--c:var(--ink2)"></i>Planlagt</span><span><i class="miss" style="--c:var(--ink2)"></i>Ikke registreret</span></div>
+    <section id="dag">${day ? `<h2>${lang(day.d)[0].toUpperCase()}${lang(day.d).slice(1)}</h2>${day.ses.map((x) => session(x)).join('')}${day.extra.map(row).join('')}${day.ses.length + day.extra.length ? '' : `<p>${day.d < M.today ? 'Ingen træning registreret.' : 'Ingen planlagte pas.'}</p>`}` : '<p>Tryk på en dag for at se passene.</p>'}</section>`;
+}
+function bindCal() {
+  const mv = (k) => { const d = new Date(Date.UTC(+S.month.slice(0, 4), +S.month.slice(5) - 1 + k, 1)).toISOString().slice(0, 7); S.month = d; S.day = d === M.today.slice(0, 7) ? M.today : null; S.open = null; render(true); };
+  $('#mp').onclick = () => mv(-1); $('#mx').onclick = () => mv(1);
+  $('#mt').onclick = () => { S.month = M.today.slice(0, 7); S.day = M.today; S.open = null; render(true); };
+  document.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => { S.day = b.dataset.d; S.open = null; render(true); document.querySelector(`[data-d="${S.day}"]`)?.focus({ preventScroll: true }); }; });
+}
 function todayPlan() {
   const p = S.set.plan, t = M.today, get = (d) => { const w = pl.week(p, monday(d)); return w ? pl.match(w, M.A, t).ses.filter((x) => x.d === d && !x.skip) : []; };
   const now = get(t), next = get(addDays(t, 1)), low = M.rec.filter((r) => r.status === 'lav' && r.k !== 'stress'), hard = now.some((x) => x.status === 'plan' && !x.easy && (x.hard || x.min >= 90)), start = p.segs[0].from;
-  return sec('Dagens træning', t < start ? `Programmet begynder ${lang(start)}.` : t > p.segs.at(-1).date ? 'Programmet er slut. Vælg et nyt mål, når du er klar.' : now.length ? '' : 'Ingen planlagte pas i dag.', `${low.length && hard ? `<div class="note" style="margin:0 0 8px"><p><b>${low.map((r) => r.name).join(' og ')} afviger fra dit normale.</b> Overvej at gøre dagens pas roligt. Du mærker selv bedst, om du er klar.</p></div>` : ''}${now.map(session).join('')}${next.length ? `<h3 style="margin-top:18px">I morgen</h3>${next.map(session).join('')}` : ''}<div class="btns"><button class="b" data-go="plan">Se programmet</button></div>`);
+  return sec('Dagens træning', t < start ? `Programmet begynder ${lang(start)}.` : t > p.segs.at(-1).date ? 'Programmet er slut. Vælg et nyt mål, når du er klar.' : now.length ? '' : 'Ingen planlagte pas i dag.', `${low.length && hard ? `<div class="note" style="margin:0 0 8px"><p><b>${low.map((r) => r.name).join(' og ')} afviger fra dit normale.</b> Overvej at gøre dagens pas roligt. Du mærker selv bedst, om du er klar.</p></div>` : ''}${now.map((x) => session(x)).join('')}${next.length ? `<h3 style="margin-top:18px">I morgen</h3>${next.map((x) => session(x)).join('')}` : ''}<div class="btns"><button class="b" data-go="plan">Se programmet</button></div>`);
 }
 function planForm(plan) {
   const g = S.set.goal, old = plan?.segs?.at(-1), c = { ...pl.STANDARD, ...(old ?? {}) }, tri = !!an.DISTANCER[g.type]?.bike, full = M.W.slice(0, -1).slice(-4), avg = full.length ? full.reduce((a, w) => a + w.min, 0) / full.length : 0;
@@ -274,7 +319,8 @@ function planForm(plan) {
   main(`<form id="plf"><div class="two">${sec('Mængde', plan ? 'Ændringen gælder fra næste mandag.' : `Du træner nu cirka ${tal(avg / 60, 1)} timer om ugen. Programmet bygger videre derfra og stiger højst 10 % pr. uge.`, `<label for="pk">Timer om ugen, når det topper<small>Flere timer giver længere cykel- og løbeture.</small></label><input id="pk" type="number" inputmode="decimal" min="3" max="25" step="0.5" value="${c.peak}" required>`)}
     ${sec('Dage', '', `<div class="f2">${tri ? sel('lb', c.longBike, 'Lang cykeltur') : ''}${sel('lr', c.longRun, 'Lang løbetur')}${sel('hd', c.hardDay, 'Intervalløb')}${sel('fri', c.rest, 'Hviledag')}</div>${tri ? `<fieldset><legend>Svømmedage</legend>${DG.map((d, k) => `<label class="day"><input type="checkbox" name="sw" value="${k}" ${c.swimDays.includes(k) ? 'checked' : ''}><span>${d.slice(0, 3)}</span></label>`).join('')}</fieldset>` : ''}`)}
     ${sec('Tidspunkter', 'Valgfrit. Bruges i kalenderen. Uden tid bliver passet en heldagsbegivenhed.', `<div class="f2">${tri ? tm('swim', 'Svømning') : ''}${tm('hard', 'Intervalløb')}${tri ? tm('bike', 'Cykling') : ''}${tm('run', 'Andre løb')}</div>`)}</div>
-    <p class="err" id="perr" role="alert" hidden></p><div class="btns"><button class="b p" type="submit">${plan ? 'Gem ændringer' : 'Lav mit program'}</button>${plan ? '<button class="b" type="button" id="pc">Fortryd</button>' : ''}</div></form>`);
+    <p class="err" id="perr" role="alert" hidden></p><div class="btns"><button class="b p" type="submit">${plan ? 'Gem ændringer' : 'Lav mit program'}</button>${plan ? '<button class="b" type="button" id="pc">Fortryd</button>' : ''}</div></form>${plan ? '' : `<section style="margin-top:26px"><h2>${calNameInit()}</h2>${calendar()}</section>`}`);
+  if (!plan) { bindCal(); bindSessions(); }
   if ($('#pc')) $('#pc').onclick = () => { S.editPlan = false; render(); };
   $('#plf').onsubmit = (e) => {
     e.preventDefault();
