@@ -33,6 +33,7 @@ Første gang hentes 400 dages træning og 120 dages helbredsdata. Derefter hente
 - **Restitution**: seneste værdi mod medianen af de 28 forrige dage. Det er en rettesnor, ikke lægelig rådgivning.
 
 - **Træningsprogram**: starter ved dit snit for de fire seneste hele uger (mindst 2,5 timer), stiger jævnt og højst 10 % pr. uge mod det timetal, du vælger, med en let uge hver fjerde uge og to ugers nedtrapning. Et pas regnes som gennemført ved mindst 60 % af den planlagte tid i samme gren og uge. Programmet er vejledende.
+- **Fast program til Ironman Nice 2027**: 36 uger i `src/program.js`. Det kan vælges på Plan-siden, når målet er en fuld distance 12. september 2027. Intensiteten står som procent af FTP og bliver til watt ud fra dine egne tal, som kun gemmes i browseren.
 
 ## Backup
 
