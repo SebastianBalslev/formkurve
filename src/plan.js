@@ -2,6 +2,7 @@
 // Programmet består af afsnit (segmenter). Ændrer du noget, begynder et nyt afsnit, så tidligere uger står, som de var.
 import { addDays, gap, monday, weekday } from './dato.js';
 import { DISTANCER } from './analyse.js';
+import { NICE, fastUge } from './program.js';
 
 export const STANDARD = { peak: 10, swimDays: [0, 2, 3], hardDay: 3, longBike: 5, longRun: 6, rest: 4, times: { swim: '', hard: '', bike: '', run: '' } };
 const r5 = (v) => Math.round(v / 5) * 5;
@@ -70,15 +71,16 @@ export const segFor = (plan, w) => (plan?.segs ?? []).findLast((s) => s.from <= 
 export function week(plan, w) {
   const seg = segFor(plan, w);
   if (!seg || w > monday(seg.date)) return null;
-  const V = volume(seg, w), list = V.left === 0 ? raceWeek(seg, w) : compose(seg, w, V);
+  const fast = seg.fast === NICE.key ? fastUge(w, toRace(w, seg.date), plan.tal) : null;
+  const V = fast?.V ?? volume(seg, w), list = fast?.ses ?? (V.left === 0 ? raceWeek(seg, w) : compose(seg, w, V));
   const ses = list.map((s) => {
     const o = plan.edits?.[s.id] ?? {}, x = { ...s };
     if (o.d) x.d = o.d;
     if (o.skip) x.skip = true;
     if (o.easy) { x.easy = true; x.min = r5(s.min * 0.7); x.title = `${s.title} (gjort rolig)`; x.text = 'Zone 1–2 hele vejen. Stop før tid, hvis kroppen siger fra.'; x.hard = false; }
-    x.time = seg.times?.[s.slot === 'runQ' ? 'hard' : s.sport] || '';
+    x.time = s.fast ? s.time : seg.times?.[s.slot === 'runQ' ? 'hard' : s.sport] || '';
     return x;
-  }).sort((a, b) => a.d.localeCompare(b.d) || (a.time || '99').localeCompare(b.time || '99'));
+  }).sort((a, b) => a.d.localeCompare(b.d) || (fast ? 0 : (a.time || '99').localeCompare(b.time || '99')));
   return { w, ...V, ses, min: ses.reduce((a, s) => a + (s.skip ? 0 : s.min), 0) };
 }
 
@@ -105,10 +107,21 @@ export function match(W, A, today) {
 /** Lav eller ændr programmet. Et nyt afsnit begynder på mandag; er ugen ikke begyndt, erstattes det sidste afsnit. */
 export function revise(plan, cfg, goal, today, actual) {
   const start = weekday(today) === 0 ? today : addDays(monday(today), 7), segs = (plan?.segs ?? []).filter((s) => s.from < start), old = segs.at(-1);
-  const base = Math.max(150, Math.round(actual ?? (old ? volume(old, start).full : plan?.segs?.at(-1)?.base) ?? 180));
+  const base = Math.max(150, Math.round(actual ?? (old ? (old.fast ? week({ segs: [old] }, start)?.full : volume(old, start).full) : plan?.segs?.at(-1)?.base) ?? 180));
   const seg = { ...STANDARD, ...cfg, from: start, base, date: goal.date, type: goal.type, name: goal.name };
+  delete seg.fast; // et tilpasset program regnes altid ud
   const edits = Object.fromEntries(Object.entries(plan?.edits ?? {}).filter(([id]) => id.slice(0, 10) < start));
-  return { segs: [...segs, seg], edits };
+  return { ...(plan?.tal ? { tal: plan.tal } : {}), segs: [...segs, seg], edits };
+}
+
+/** Passer det faste program til målet, og er det ikke allerede valgt? */
+export const kanFast = (plan, goal, today) => goal?.date === NICE.date && goal.type === NICE.type && today < NICE.date && !plan?.segs?.at(-1)?.fast;
+export const erFast = (plan) => !!plan?.segs?.at(-1)?.fast;
+
+/** Tag det faste program i brug. Det begynder altid på sin egen første mandag. Uger før den står, som de var. */
+export function brugFast(plan, goal, tal) {
+  const edits = Object.fromEntries(Object.entries(plan?.edits ?? {}).filter(([id]) => id.slice(0, 10) < NICE.from));
+  return { tal: tal ?? plan?.tal ?? {}, segs: [...(plan?.segs ?? []).filter((s) => s.from < NICE.from), { ...STANDARD, from: NICE.from, base: 360, peak: NICE.peak, date: NICE.date, type: NICE.type, name: goal?.name || NICE.navn, fast: NICE.key }], edits };
 }
 
 /** Når du langt mindre end planlagt i de tre seneste hele uger? Så giver det mening at tilpasse. */
@@ -136,6 +149,8 @@ export function ics(list, stamp) {
 const DATE = /^\d{4}-\d\d-\d\d$/, str = (v, n = 80) => (typeof v === 'string' ? v.slice(0, n) : '');
 const num = (v, a, b) => (Number.isFinite(v) && v >= a && v <= b ? v : null);
 const day = (v, d) => (Number.isInteger(v) && v >= 0 && v <= 6 ? v : d);
+/** Egne tal til det faste program: FTP i watt og loftet for puls på rolige løb. */
+export const laesTal = (t) => ({ ftp: num(t?.ftp, 80, 500), hr: num(t?.hr, 100, 190) });
 export const makeBackup = (settings, ticks, date) => JSON.stringify({ app: 'formkurve', version: 1, date, settings, ticks }, null, 1);
 /** Læs en backup og behold kun kendte felter i rigtigt format. Kaster en fejl, hvis filen ikke er fra Formkurve. */
 export function readBackup(text) {
@@ -143,11 +158,11 @@ export function readBackup(text) {
   if (o?.app !== 'formkurve' || typeof o.settings !== 'object' || !o.settings) throw new Error('Det er ikke en backup fra Formkurve.');
   const s = o.settings, g = s.goal ?? {}, segs = (Array.isArray(s.plan?.segs) ? s.plan.segs : []).filter((x) => DATE.test(x?.from) && DATE.test(x?.date)).map((x) => ({
     from: monday(x.from), date: x.date, type: DISTANCER[x.type] ? x.type : 'fuld', name: str(x.name), base: num(x.base, 60, 3000) ?? 180, peak: num(x.peak, 3, 25) ?? 10,
-    swimDays: (Array.isArray(x.swimDays) ? x.swimDays : []).filter((d) => day(d, null) != null), hardDay: day(x.hardDay, 3), longBike: day(x.longBike, 5), longRun: day(x.longRun, 6), rest: day(x.rest, 4),
+    swimDays: (Array.isArray(x.swimDays) ? x.swimDays : []).filter((d) => day(d, null) != null), hardDay: day(x.hardDay, 3), longBike: day(x.longBike, 5), longRun: day(x.longRun, 6), rest: day(x.rest, 4), ...(x.fast === NICE.key && x.date === NICE.date ? { fast: NICE.key } : {}),
     times: Object.fromEntries(['swim', 'hard', 'bike', 'run'].map((k) => [k, /^\d\d:\d\d$/.test(x.times?.[k]) ? x.times[k] : ''])) }));
   const edits = Object.fromEntries(Object.entries(s.plan?.edits ?? {}).filter(([k, v]) => /^\d{4}-\d\d-\d\d:\w+$/.test(k) && v && typeof v === 'object').map(([k, v]) => [k, { ...(DATE.test(v.d) ? { d: v.d } : {}), ...(v.skip ? { skip: true } : {}), ...(v.easy ? { easy: true } : {}) }]));
   return {
-    settings: { goal: { name: str(g.name), type: DISTANCER[g.type] ? g.type : 'fuld', date: DATE.test(g.date) ? g.date : '', target: str(g.target, 12), best: str(g.best, 12) }, habits: (Array.isArray(s.habits) ? s.habits : []).map((h) => str(h)).filter(Boolean).slice(0, 6), hero: ['blaa', 'petrol', 'blomme', 'grafit'].includes(s.hero) ? s.hero : 'blaa', hrMax: num(s.hrMax, 120, 230), hrRest: num(s.hrRest, 25, 100), plan: segs.length ? { segs, edits } : null },
+    settings: { goal: { name: str(g.name), type: DISTANCER[g.type] ? g.type : 'fuld', date: DATE.test(g.date) ? g.date : '', target: str(g.target, 12), best: str(g.best, 12) }, habits: (Array.isArray(s.habits) ? s.habits : []).map((h) => str(h)).filter(Boolean).slice(0, 6), hero: ['blaa', 'petrol', 'blomme', 'grafit'].includes(s.hero) ? s.hero : 'blaa', hrMax: num(s.hrMax, 120, 230), hrRest: num(s.hrRest, 25, 100), plan: segs.length ? { ...(s.plan.tal ? { tal: laesTal(s.plan.tal) } : {}), segs, edits } : null },
     ticks: Object.fromEntries(Object.entries(o.ticks ?? {}).filter(([k, v]) => DATE.test(k) && Array.isArray(v)).map(([k, v]) => [k, v.map((x) => str(x)).filter(Boolean)])),
   };
 }

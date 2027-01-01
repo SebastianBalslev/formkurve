@@ -50,3 +50,26 @@ test('backup kan gendannes, og fremmede eller ødelagte filer afvises', () => {
   const evil = p.readBackup(JSON.stringify({ app: 'formkurve', settings: { hero: '"><script>', hrMax: '<b>', plan: { segs: [{ from: 'x' }], edits: { '"onx': {} } } } }));
   assert.equal(evil.settings.hero, 'blaa'); assert.equal(evil.settings.hrMax, null); assert.equal(evil.settings.plan, null);
 });
+
+const N = p.brugFast(P, G, { ftp: 200, hr: 150 }), NW = p.allWeeks(N).filter((w) => w.w >= '2027-01-04');
+test('det faste program dækker 36 uger og slutter på løbsdagen', () => {
+  assert.equal(NW.length, 36); assert.equal(NW.at(-1).ses.at(-1).d, G.date); assert.equal(NW.at(-1).ses.at(-1).sport, 'race');
+  for (const w of NW) {
+    assert.equal(new Set(w.ses.map((s) => s.id)).size, w.ses.length);
+    for (const s of w.ses) { assert.equal(monday(s.d), w.w); assert.match(s.id, /^\d{4}-\d\d-\d\d:\w+$/); assert.ok(s.sport === 'race' || s.min >= 15); assert.ok(!/[{}]|undefined|NaN/.test(s.title + s.text), s.text); }
+  }
+  assert.ok(Math.max(...NW.map((w) => w.min)) <= 16.5 * 60);
+});
+test('det faste program lader tidligere uger stå og bruger egne tal', () => {
+  assert.deepEqual(p.allWeeks(N)[0].ses, W[0].ses);
+  const q = (plan) => p.week(plan, '2027-01-04').ses.find((s) => s.slot === 'bikeQ').text;
+  assert.match(q(N), /i 175 W/); assert.match(q({ ...N, tal: {} }), /88 % af FTP/);
+  assert.deepEqual(NW[3].ses.filter((s) => s.sport === 'race').map((s) => s.d), ['2027-01-29', '2027-01-30', '2027-01-31']);
+  assert.equal(p.kanFast(N, G, '2027-01-02'), false); assert.equal(p.kanFast(P, G, '2027-01-02'), true); assert.equal(p.kanFast(P, { ...G, date: '2027-06-01' }, '2027-01-02'), false);
+});
+test('det faste program overlever backup og kan skiftes til et automatisk', () => {
+  const b = p.readBackup(p.makeBackup({ goal: G, habits: [], plan: N }, {}, '2027-01-02'));
+  assert.deepEqual(p.allWeeks(b.settings.plan), p.allWeeks(N));
+  const Q = p.revise(N, N.segs.at(-1), G, '2027-03-10'); assert.equal(p.erFast(Q), false); assert.deepEqual(Q.tal, N.tal);
+  const a = p.allWeeks(N), c = p.allWeeks(Q); a.forEach((w, i) => { if (w.w <= '2027-03-08') assert.deepEqual(w.ses, c[i].ses); });
+});

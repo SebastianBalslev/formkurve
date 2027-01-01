@@ -57,7 +57,7 @@ const V = {
       f ? fig(tal(f.ctl), '', 'Kondition') + fig(tal(f.atl), '', 'Træthed') + fig((f.tsb > 0 ? '+' : '') + tal(f.tsb), '', `Overskud: ${an.tone(f.tsb).toLowerCase()}`) + fig(tal(w.min / 60, 1), 't', 'Trænet i denne uge') : '', !!f);
     if (f) formChart($('#hc'), F.slice(-90), true);
     const hab = S.set.habits, tk = S.ticks[today] ?? [];
-    main(`${banner()}${S.set.plan ? todayPlan() : sec('Dit træningsprogram', 'Få et program frem til dit mål, bygget på det, du træner nu.', '<div class="btns"><button class="b p" data-go="plan">Lav mit program</button></div>')}<div class="two">
+    main(`${banner()}${S.set.plan ? todayPlan() : sec('Dit træningsprogram', 'Få et program frem til dit mål, bygget på det, du træner nu.', '<div class="btns"><button class="b p" data-go="plan">Vælg program</button></div>')}<div class="two">
       ${sec('Det siger tallene', '', `<ul class="say">${M.say.map((x) => `<li>${esc(x.t)}</li>`).join('') || '<li>Der skal nogle ugers træning til, før her kommer konklusioner.</li>'}</ul>`)}
       ${sec('Timer pr. uge', 'Ugerne går fra mandag til søndag.', `${legend(stacks(W))}<div id="wk"></div>`)}
       ${sec('Seneste pas', '', `${A.slice(0, 5).map(row).join('')}<div class="btns"><button class="b" data-go="pas">Se alle pas</button></div>`)}
@@ -76,15 +76,17 @@ const V = {
     const cal = S.view === 'kal', i = all.findIndex((x) => x.w === S.week), W = all[i], X = pl.match(W, M.A, today), past = W.w <= today, race = W.left === 0;
     if (cal) calHero(); else hero(`Uge ${i + 1} af ${all.length}`, `${W.phase}${W.easy ? ' · let uge' : race ? ' · løbsuge' : ''} · ${kort(W.w)} til ${kort(addDays(W.w, 6))}`,
       fig(tal(W.min / 60, 1), 't', 'planlagt') + (past ? fig(tal(X.doneMin / 60, 1), 't', 'trænet') : '') + fig(tal(W.left), '', W.left === 1 ? 'uge til løbet' : 'uger til løbet'));
-    const b = pl.behind(plan, M.A, today), seg = plan.segs.at(-1), moved = seg.date !== g.date || seg.type !== g.type;
+    const b = pl.behind(plan, M.A, today), seg = plan.segs.at(-1), fast = pl.erFast(plan), moved = seg.date !== g.date || seg.type !== g.type;
     const weekNav = `<div class="wn"><button class="b" id="wp" aria-label="Forrige uge" ${i ? '' : 'disabled'}>‹</button><button class="b" id="wt" ${S.week === w0 || w0 < all[0].w || w0 > last ? 'disabled' : ''}>Denne uge</button><button class="b" id="wx" aria-label="Næste uge" ${i < all.length - 1 ? '' : 'disabled'}>›</button></div>`;
     main(`${banner()}<div class="seg" role="group" aria-label="Visning"><button data-vw="kal" aria-pressed="${cal}">Kalender</button><button data-vw="uge" aria-pressed="${!cal}">Uge</button></div>
       ${moved ? '<div class="note"><p><b>Dit mål er ændret, siden programmet blev lavet.</b></p><div class="btns"><button class="b p" id="re">Lav resten af programmet om</button></div></div>' : ''}
-      ${b ? `<div class="note"><p><b>Du har nået ${b.pct} % af planen de sidste tre uger.</b> Skru hellere ned og byg op igen end at jagte det, du mangler.</p><div class="btns"><button class="b p" id="ad">Tilpas til det, jeg når</button></div></div>` : ''}
+      ${b ? `<div class="note"><p><b>Du har nået ${b.pct} % af planen de sidste tre uger.</b> Skru hellere ned og byg op igen end at jagte det, du mangler.</p>${fast ? '' : '<div class="btns"><button class="b p" id="ad">Tilpas til det, jeg når</button></div>'}</div>` : ''}
+      ${fastTilbud(plan)}
       ${cal ? calendar() : `${weekNav}<section>${X.ses.map((x) => session(x)).join('')}${X.extra.length ? `<h3 style="margin-top:22px">Trænet uden for planen</h3>${X.extra.map(row).join('')}` : ''}</section>`}
       ${sec('Hele vejen til løbet', 'Planlagte timer pr. uge.', `${legend(planStacks(all))}<div id="pv"></div>`)}
       <div class="two">${sec('Til din egen kalender', 'Hent resten af programmet som kalenderfil. Bruger du Google Kalender på telefonen, så brug i stedet linket på det enkelte pas, eller importér filen på en computer.', `<div class="btns"><button class="b" id="ic" ${S.preview ? 'disabled' : ''}>Hent kalenderfil</button></div>`)}
-      ${sec('Ret programmet', `Topper ved ${tal(seg.peak, seg.peak % 1 ? 1 : 0)} timer om ugen. Ændringer gælder fra næste mandag, og uger, du har trænet, røres ikke.`, '<div class="btns"><button class="b" id="ep">Ret timer og dage</button><button class="b" id="sp">Slet programmet</button></div>')}</div>
+      ${fast ? sec('Dine tal', 'Watt og puls i passene regnes ud herfra. Ret FTP efter hver FTP-test. Tallene gemmes kun i denne browser.', talFelter(plan.tal)) : ''}
+      ${sec(fast ? 'Skift program' : 'Ret programmet', fast ? 'Du følger det faste program til Ironman Nice. Enkelte pas kan flyttes, gøres rolige eller springes over. Vil du have andre dage eller timer, kan resten regnes ud automatisk i stedet.' : `Topper ved ${tal(seg.peak, seg.peak % 1 ? 1 : 0)} timer om ugen. Ændringer gælder fra næste mandag, og uger, du har trænet, røres ikke.`, '<div class="btns"><button class="b" id="ep">' + (fast ? 'Skift til automatisk program' : 'Ret timer og dage') + '</button><button class="b" id="sp">Slet programmet</button></div>')}</div>
       <p class="sm">Programmet følger almindelige principper for udholdenhedstræning og er ikke lavet af en træner. Få smerter eller sygdom vurderet, før du træner videre.</p>`);
     bindSessions();
     bars($('#pv'), { labels: all.map((x) => kort(x.w)), long: all.map((x, k) => `Uge ${k + 1} · ${x.phase}${x.easy ? ', let' : ''}`), stacks: planStacks(all), fmt: t1, axis: (v) => `${tal(v)} t`, label: 'Planlagte timer pr. uge' });
@@ -92,6 +94,7 @@ const V = {
     document.querySelectorAll('[data-vw]').forEach((q) => { q.onclick = () => { S.view = q.dataset.vw; S.open = null; if (S.view === 'uge' && S.day) { const w = monday(S.day); if (w >= all[0].w && w <= last) S.week = w; } render(true); }; });
     if (cal) bindCal(); else {
     $('#wp').onclick = go(addDays(S.week, -7)); $('#wx').onclick = go(addDays(S.week, 7)); $('#wt').onclick = go(w0); }
+    bindFast(plan);
     $('#ep').onclick = () => { S.editPlan = true; render(); };
     if ($('#re')) $('#re').onclick = () => savePlan(pl.revise(plan, seg, g, today), 'Programmet er lavet om');
     if ($('#ad')) $('#ad').onclick = () => savePlan(pl.revise(plan, seg, g, today, b.actual), 'Programmet er tilpasset fra næste uge');
@@ -243,9 +246,16 @@ const V = {
 
 /* ---------- træningsprogram ---------- */
 const DG = DAG.map((d) => d[0].toUpperCase() + d.slice(1)), ST = { done: 'Gennemført', part: 'Kortere end planlagt', miss: 'Ikke registreret', skip: 'Sprunget over', plan: '' };
-const planStacks = (all) => ['swim', 'bike', 'run'].map((k) => ({ name: an.GRENE[k], color: C[k], vals: all.map((w) => w.ses.reduce((a, x) => a + (x.sport === k && !x.skip ? x.min : 0), 0) / 60) })).filter((x) => x.vals.some((v) => v));
+const planStacks = (all) => SP.map((k) => ({ name: an.GRENE[k], color: C[k], vals: all.map((w) => w.ses.reduce((a, x) => a + (x.sport === k && !x.skip ? x.min : 0), 0) / 60) })).filter((x) => x.vals.some((v) => v));
+const talFelter = (t) => `<div class="f2"><div><label for="t-ftp">FTP i watt</label><input id="t-ftp" type="number" inputmode="numeric" min="80" max="500" value="${t?.ftp ?? ''}"></div><div><label for="t-hr">Højeste puls, rolige løb</label><input id="t-hr" type="number" inputmode="numeric" min="100" max="190" value="${t?.hr ?? ''}"></div></div>`;
+const hentTal = () => pl.laesTal({ ftp: $('#t-ftp').value ? +$('#t-ftp').value : null, hr: $('#t-hr').value ? +$('#t-hr').value : null });
+const fastTilbud = (plan) => (pl.kanFast(plan, S.set.goal, M.today) ? `<div class="note"><p><b>Dit program til Ironman Nice er klar.</b> 36 uger fra 4. januar med hvert pas beskrevet.${plan ? ' Det erstatter resten af dit nuværende program.' : ''} Skriv dine tal, så står der watt og puls i passene.</p>${talFelter(plan?.tal)}<div class="btns"><button class="b p" type="button" id="nice">Brug programmet</button></div></div>` : '');
+function bindFast(plan) {
+  if ($('#nice')) $('#nice').onclick = () => { S.week = null; S.open = null; savePlan(pl.brugFast(plan, S.set.goal, hentTal()), 'Programmet til Nice er lagt ind').then(() => scrollTo(0, 0)); };
+  else if ($('#t-ftp')) for (const id of ['#t-ftp', '#t-hr']) $(id).onchange = () => savePlan({ ...S.set.plan, tal: hentTal() }, 'Passene er opdateret');
+}
 async function savePlan(plan, msg) { S.set = { ...S.set, plan }; S.editPlan = false; await lager.set('settings', S.set); render(true); toast(msg); }
-const pulsText = (x) => (x.sport !== 'run' || x.slot === 'runQ' || x.slot.startsWith('race') ? '' : `Zone 2 er puls ${M.p.floors[1]}–${M.p.floors[2] - 1}.`);
+const pulsText = (x) => (x.fast || x.sport !== 'run' || x.slot === 'runQ' || x.slot.startsWith('race') ? '' : `Zone 2 er puls ${M.p.floors[1]}–${M.p.floors[2] - 1}.`);
 function session(x) {
   const w = x.id.slice(0, 10), isRace = x.sport === 'race', act = !x.block && !isRace;
   return `<details class="ses ${x.status}" data-id="${esc(x.id)}" ${S.open === x.id ? 'open' : ''}><summary><span class="ic" style="--c:${isRace ? 'var(--hero)' : C[x.sport]}">${isRace ? I.maal : I[x.sport]}</span><span><h3>${esc(x.title)}</h3><span class="sm">${DG[weekday(x.block?.d ?? x.d)]} ${kort(x.block?.d ?? x.d)}${x.time && !x.block ? ` kl. ${x.time.replace(':', '.')}` : ''}${ST[x.status] ? ` · <span class="stt">${ST[x.status]}</span>` : ''}</span></span><span class="r"><b>${x.min ? timer(x.block ? x.block.min : x.min) : ''}</b>${x.block ? `<span class="sm">af ${timer(x.min)}</span>` : ''}</span></summary>
@@ -290,13 +300,13 @@ function calendar() {
   const cell = (x) => {
     if (!x.d.startsWith(S.month)) return '<span></span>';
     const ses = x.ses.filter((q) => q.status !== 'skip'), did = [...new Set([...ses.filter((q) => q.block).map((q) => q.sport), ...x.extra.map((a) => a.sport)])], todo = ses.filter((q) => !q.block);
-    const txt = [...did.map((q) => `${an.GRENE[q]} trænet`), ...todo.map((q) => (q.status === 'miss' ? `${q.title} ikke registreret` : q.sport === 'race' ? 'Løbsdag' : `${q.title} planlagt`))];
+    const txt = [...did.map((q) => `${an.GRENE[q]} trænet`), ...todo.map((q) => (q.status === 'miss' ? `${q.title} ikke registreret` : q.sport === 'race' ? q.title : `${q.title} planlagt`))];
     return `<button data-d="${x.d}" class="${x.d === M.today ? 'now' : ''}" aria-pressed="${x.d === S.day}" aria-label="${esc([lang(x.d), ...txt].join(', '))}"><b>${+x.d.slice(8)}</b><span class="mk">${did.map((q) => mark(C[q], 'on')).join('')}${todo.map((q) => (q.sport === 'race' ? mark('var(--accent)', 'race') : mark(C[q.sport], q.status === 'miss' ? 'miss' : 'todo'))).join('')}</span></button>`;
   };
   const day = S.day?.startsWith(S.month) ? D.find((x) => x.d === S.day) : null;
   return `<div class="wn"><button class="b" id="mp" aria-label="Forrige måned" ${S.month > lo ? '' : 'disabled'}>‹</button><button class="b" id="mt" ${S.month === M.today.slice(0, 7) && S.day === M.today ? 'disabled' : ''}>I dag</button><button class="b" id="mx" aria-label="Næste måned" ${S.month < hi ? '' : 'disabled'}>›</button></div>
     <div class="cal">${DG.map((d) => `<span class="wd">${d.slice(0, 3)}</span>`).join('')}${D.map(cell).join('')}</div>
-    <div class="legend ck">${['swim', 'bike', 'run', 'other'].filter((k) => k !== 'other' || M.A.some((a) => a.sport === 'other')).map((k) => `<span><i style="--c:${C[k]}"></i>${an.GRENE[k]}</span>`).join('')}</div>
+    <div class="legend ck">${['swim', 'bike', 'run', 'other'].filter((k) => k !== 'other' || D.some((x) => x.ses.some((q) => q.sport === k) || x.extra.some((a) => a.sport === k))).map((k) => `<span><i style="--c:${C[k]}"></i>${an.GRENE[k]}</span>`).join('')}</div>
     <div class="legend ck mk"><span><i class="on" style="--c:var(--ink2)"></i>Trænet</span><span><i class="todo" style="--c:var(--ink2)"></i>Planlagt</span><span><i class="miss" style="--c:var(--ink2)"></i>Ikke registreret</span></div>
     <section id="dag">${day ? `<h2>${lang(day.d)[0].toUpperCase()}${lang(day.d).slice(1)}</h2>${day.ses.map((x) => session(x)).join('')}${day.extra.map(row).join('')}${day.ses.length + day.extra.length ? '' : `<p>${day.d < M.today ? 'Ingen træning registreret.' : 'Ingen planlagte pas.'}</p>`}` : '<p>Tryk på en dag for at se passene.</p>'}</section>`;
 }
@@ -316,11 +326,11 @@ function planForm(plan) {
   hero(plan ? 'Ret programmet' : 'Dit træningsprogram', `Frem mod ${esc(g.name)} ${kort(g.date)} ${g.date.slice(0, 4)}.`);
   const sel = (id, v, t) => `<div><label for="${id}">${t}</label><select id="${id}">${DG.map((d, k) => `<option value="${k}" ${k === v ? 'selected' : ''}>${d}</option>`).join('')}</select></div>`;
   const tm = (k, t) => `<div><label for="t-${k}">${t}</label><input id="t-${k}" type="time" value="${esc(c.times[k])}"></div>`;
-  main(`<form id="plf"><div class="two">${sec('Mængde', plan ? 'Ændringen gælder fra næste mandag.' : `Du træner nu cirka ${tal(avg / 60, 1)} timer om ugen. Programmet bygger videre derfra og stiger højst 10 % pr. uge.`, `<label for="pk">Timer om ugen, når det topper<small>Flere timer giver længere cykel- og løbeture.</small></label><input id="pk" type="number" inputmode="decimal" min="3" max="25" step="0.5" value="${c.peak}" required>`)}
+  main(`${plan ? '' : fastTilbud(plan)}<form id="plf"><div class="two">${sec('Mængde', plan ? 'Ændringen gælder fra næste mandag.' : `Du træner nu cirka ${tal(avg / 60, 1)} timer om ugen. Programmet bygger videre derfra og stiger højst 10 % pr. uge.`, `<label for="pk">Timer om ugen, når det topper<small>Flere timer giver længere cykel- og løbeture.</small></label><input id="pk" type="number" inputmode="decimal" min="3" max="25" step="0.5" value="${c.peak}" required>`)}
     ${sec('Dage', '', `<div class="f2">${tri ? sel('lb', c.longBike, 'Lang cykeltur') : ''}${sel('lr', c.longRun, 'Lang løbetur')}${sel('hd', c.hardDay, 'Intervalløb')}${sel('fri', c.rest, 'Hviledag')}</div>${tri ? `<fieldset><legend>Svømmedage</legend>${DG.map((d, k) => `<label class="day"><input type="checkbox" name="sw" value="${k}" ${c.swimDays.includes(k) ? 'checked' : ''}><span>${d.slice(0, 3)}</span></label>`).join('')}</fieldset>` : ''}`)}
     ${sec('Tidspunkter', 'Valgfrit. Bruges i kalenderen. Uden tid bliver passet en heldagsbegivenhed.', `<div class="f2">${tri ? tm('swim', 'Svømning') : ''}${tm('hard', 'Intervalløb')}${tri ? tm('bike', 'Cykling') : ''}${tm('run', 'Andre løb')}</div>`)}</div>
     <p class="err" id="perr" role="alert" hidden></p><div class="btns"><button class="b p" type="submit">${plan ? 'Gem ændringer' : 'Lav mit program'}</button>${plan ? '<button class="b" type="button" id="pc">Fortryd</button>' : ''}</div></form>${plan ? '' : `<section style="margin-top:26px"><h2>${calNameInit()}</h2>${calendar()}</section>`}`);
-  if (!plan) { bindCal(); bindSessions(); }
+  if (!plan) { bindCal(); bindSessions(); bindFast(plan); }
   if ($('#pc')) $('#pc').onclick = () => { S.editPlan = false; render(); };
   $('#plf').onsubmit = (e) => {
     e.preventDefault();
